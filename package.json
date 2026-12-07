@@ -1,7 +1,7 @@
 {
   "name": "dsh-settings-sync",
-  "version": "0.2.0",
-  "description": "Back up and restore DeepSeek Harness plugin settings, enabled state and the installed plugin package set through a private git repository. 设置同步",
+  "version": "0.1.0",
+  "description": "Back up and restore DSH settings, enabled state, plugins, MCP servers, skills, prompts, presets and AGENTS.md via a private git repo; restore reinstalls missing plugins on new machines. 设置同步",
   "icon": "icon.svg",
   "keywords": [
     "dsh",
@@ -23,24 +23,6 @@
   "bugs": {
     "url": "https://github.com/catmasks/dsh-settings-sync/issues"
   },
-  "_comment": [
-    "=============== dsh-settings-sync 包清单说明 ===============",
-    "type: module —— 本包是 ESM",
-    "main: ./src/host/index.js —— 宿主半侧入口（Cordis 插件：name/inject/apply），源码直接发布、无需编译",
-    "icon —— 插件图标（DSH 插件管理页显示）：相对 package.json 的图片路径，只认 svg/png/jpg/jpeg/webp，≤256 KiB，realpath 后必须留在包目录内；读取方是 dsh-app-boot 的 iconOf，会内联成 base64 data URL 塞进 meta.icon",
-    "exports['./client'] —— 浏览器半侧入口，指向构建产物 client.js；DSH 模块系统按它提供 /plugins/dsh-settings-sync/client.js",
-    "dsh.bundle.patch —— 声明本包是 bundle，patch 文件是 cordis.patch.yml（安装后自动进层栈）",
-    "dsh.client —— 声明浏览器半侧的注入依赖和平台（web）",
-    "dsh.manifestVersion —— DSH bundle 清单格式标识，固定为 1，与 npm 包版本和 Session 格式版本无关",
-    "dsh.compatibility.dshReleases —— 对官方 DSH 完整版本逐项声明 compatible/incompatible/unknown；只写宽泛范围不算证据，商城最新三版至少需要一个 compatible。列表只保最新三版，新增一版就删最旧一版：DSH 自己只按 engines.dsh 与 peerDependencies 判定能不能装，这份列表不进安装闸门，无限叠加只会变成维护负担",
-    "files —— npm publish 只发这些目录/文件；src/host、src/locale、src/detail、src/assets、client.js 是安装即用所需，README/LICENSE 随包发布",
-    "scripts.prepack —— 发布前链：npm run check（重建 client.js + 宿主/客户端入口语法检查），发包前必须先过检查；构建只挂 prepack/prepare 这类发布脚本，不用 prepare 以免安装者被未批准脚本卡住",
-    "scripts.check —— 重建 client.js 并对宿主/客户端入口做语法检查；prepack 直接复用它，避免重复定义命令",
-    "engines —— Node.js 兼容下限与作者声明的 DSH 兼容范围；engines.dsh 存在时单独决定兼容性，peerDependencies 里的 dsh 包会被忽略",
-    "peerDependencies —— 运行时由宿主（DSH）提供的模块，本包不打包它们；@deepseek-ai/cordis 与 @deepseek-ai/schemastery 由 Loader 注入，react/react-dom 由平台模块表提供，均为可选 peer",
-    "dependencies —— zod 是独立第三方 schema 库，src/host/core/store-spec.js 直接 import，必须随包安装",
-    "================================================"
-  ],
   "type": "module",
   "main": "./src/host/index.js",
   "exports": {
