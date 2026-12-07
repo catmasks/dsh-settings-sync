@@ -1,7 +1,7 @@
 <div align="center">
   <b style="font-size: 1.15em;">Plugin-settings sync for DSH: back up and restore through your own private git repo, and a restore installs the plugins you are missing</b><br /><br />
   <a href="https://github.com/catmasks/dsh-settings-sync/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/catmasks/dsh-settings-sync" /></a>
-  <a href="https://opensource.org/licenses/MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
+  <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
   <a href="https://www.npmjs.com/package/@deepseek-ai/dsh?activeTab=versions"><img alt="Supported DSH version: 0.2.2-rc.1+" src="https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-4d6bfe" /></a>
   <a href="#installation"><img alt="Not published on npm" src="https://img.shields.io/badge/npm-not%20published-lightgrey" /></a>
 </div>

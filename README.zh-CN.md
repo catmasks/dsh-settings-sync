@@ -1,7 +1,7 @@
 <div align="center">
   <b style="font-size: 1.15em;">DSH 的插件设置同步：私有 git 仓库备份与恢复，换台电脑恢复时自动装上缺失的插件</b><br /><br />
   <a href="https://github.com/catmasks/dsh-settings-sync/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/catmasks/dsh-settings-sync" /></a>
-  <a href="https://opensource.org/licenses/MIT"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
+  <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
   <a href="https://www.npmjs.com/package/@deepseek-ai/dsh?activeTab=versions"><img alt="支持的 DSH 版本：0.2.2-rc.1+" src="https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-4d6bfe" /></a>
   <a href="#安装"><img alt="npm 尚未发布" src="https://img.shields.io/badge/npm-未发布-lightgrey" /></a>
 </div>
