@@ -2,6 +2,6 @@
   "meta": {
     "title": "Settings Sync",
     "description": "Back up and restore DSH plugin settings, enabled state and installed packages through your own git repository. A restore installs missing plugins automatically; credentials stay with your git helper.",
-    "detail": "src/detail/DETAIL.md"
+    "detail": "detail/DETAIL.md"
   }
 }

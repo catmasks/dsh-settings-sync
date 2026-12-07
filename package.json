@@ -36,7 +36,7 @@
   "files": [
     "src/host",
     "locale",
-    "src/detail",
+    "detail",
     "src/assets",
     "client.js",
     "icon.svg",

@@ -6,15 +6,18 @@
 
 ```
 src/
-├── host/      # 宿主半侧：core / sync / dsh / mcp / panel
-├── client/    # 浏览器面板：core / data / components
-├── assets/    # README 配图
-└── detail/    # 详情页文档
-locale/        # 插件级 en/zh JSON；必须在包根，DSH 详情页加载器按物理路径 <包根>/locale/<lang>.json 读取 meta.detail
+├── host/    # 宿主半侧：core / sync / dsh / mcp / panel
+├── client/  # 浏览器面板：core / data / components
+└── assets/  # README 配图
+locale/      # 插件级 en/zh JSON；必须在包根，DSH 详情页加载器按物理路径 <包根>/locale/<lang>.json 读取 meta.detail
+detail/      # 详情页文档（纯文字短说明，无图片）；路径由 locale 的 meta.detail 指定
 ```
 
 locale 必须放在包根：client 侧 `meta.title`/`meta.description` 经 `exports["./locale/*.json"]` 读取，
 而详情页加载器直接读物理 `locale/<lang>.json`（不走 exports 映射），放 `src/locale/` 会导致详情页回退到 README。
+
+详情页用 `detail/` 下的简短纯文字文档（名称、功能一句话、仓库链接、许可），不嵌图片；完整文档留给 README。
+`meta.detail` 用相对包根的正斜杠路径指向它（如 `detail/DETAIL.zh.md`），`files` 白名单保留 `detail`。
 
 - 依赖单向：`host/index → core / dsh / mcp / panel / sync`；`core` 是叶子层，不 import 其它层；`dsh/`、`mcp/`、`panel/` 不反向依赖 `sync/`。
 - 前端依赖单向：`components → data → core`；`core` 不依赖 `data/`、`components/`；组件间不循环，模态框只从 `modals/index.js` 出口引用。
