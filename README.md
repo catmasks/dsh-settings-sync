@@ -13,7 +13,7 @@ Settings Sync is a DeepSeek Harness plugin: back up and restore your profile's p
 
 What it syncs:
 
-- Plugin settings (other plugins' configuration in `settings.yaml`)
+- Plugin settings
 - Plugin inventory and enabled state
 - MCP server definitions (credentials stripped)
 - Prompt evidence
