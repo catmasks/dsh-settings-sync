@@ -30,12 +30,12 @@
     "./client": "./client.js",
     "./icon": "./icon.svg",
     "./cordis.patch.yml": "./cordis.patch.yml",
-    "./locale/*.json": "./src/locale/*.json",
+    "./locale/*.json": "./locale/*.json",
     "./package.json": "./package.json"
   },
   "files": [
     "src/host",
-    "src/locale",
+    "locale",
     "src/detail",
     "src/assets",
     "client.js",

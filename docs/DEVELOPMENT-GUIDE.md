@@ -8,10 +8,13 @@
 src/
 ├── host/      # 宿主半侧：core / sync / dsh / mcp / panel
 ├── client/    # 浏览器面板：core / data / components
-├── locale/    # 插件级 en/zh JSON
 ├── assets/    # README 配图
 └── detail/    # 详情页文档
+locale/        # 插件级 en/zh JSON；必须在包根，DSH 详情页加载器按物理路径 <包根>/locale/<lang>.json 读取 meta.detail
 ```
+
+locale 必须放在包根：client 侧 `meta.title`/`meta.description` 经 `exports["./locale/*.json"]` 读取，
+而详情页加载器直接读物理 `locale/<lang>.json`（不走 exports 映射），放 `src/locale/` 会导致详情页回退到 README。
 
 - 依赖单向：`host/index → core / dsh / mcp / panel / sync`；`core` 是叶子层，不 import 其它层；`dsh/`、`mcp/`、`panel/` 不反向依赖 `sync/`。
 - 前端依赖单向：`components → data → core`；`core` 不依赖 `data/`、`components/`；组件间不循环，模态框只从 `modals/index.js` 出口引用。
