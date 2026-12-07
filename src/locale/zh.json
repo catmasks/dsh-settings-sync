@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "设置同步",
+    "description": "通过自己的 git 仓库备份与恢复 DSH 插件设置、启用状态和已装插件；恢复时自动安装缺失的插件。凭据只交给本机 git 管理。",
+    "detail": "src/detail/DETAIL.zh.md"
+  }
+}

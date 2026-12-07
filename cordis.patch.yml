@@ -1,0 +1,38 @@
+- insert:
+    - id: settings-sync
+      name: 'dsh-settings-sync'
+      config:
+        workspacePath: ''
+        repo: ''
+        branch: main
+        # Both default to 0 = off, so a fresh install never pushes on its own.
+        # Nothing happens until the repository is configured and a button is pressed;
+        # turn a schedule on explicitly once the workspace is set up.
+        autoBackupInterval: 0
+        autoRestoreInterval: 0
+        enabledStateConflictPolicy: local
+        maxSnapshots: 10
+        # Legacy field, kept so an old patch layer still validates. Retention is
+        # governed by activityLimit now; this one is no longer read for listing.
+        remoteHistoryLimit: 20
+        # Home tab activity rows kept and shown (min 5, default 50, max 100).
+        activityLimit: 50
+        # Plugin-private config whitelist: one path per line, relative to DSH_HOME.
+        # Empty means the built-in default (dsh-pet/main-config.jsonc).
+        pluginDataPaths: ''
+        # Write failures (action, time, message, DSH version, plugin version) to
+        # <workspace>/local/logs/settings-sync.log. Rotated at 5 MB and keeps three
+        # files (.log, .log.1, .log.2); never part of the synced data. On by default.
+        errorLogEnabled: true
+        features:
+          settings: true
+          plugins: true
+          # Server definitions only; credentials never leave the machine.
+          mcp: true
+          prompts: true
+          skills: true
+          agentPresets: true
+          agentInstructions: true
+          ui: true
+          # Each plugin's own config files on the whitelist above.
+          pluginData: true

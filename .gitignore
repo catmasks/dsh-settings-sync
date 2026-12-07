@@ -1,0 +1,9 @@
+# 版本控制和系统文件
+.git
+# 依赖目录
+node_modules
+
+# 开发工具和配置
+.mnemon
+.idea
+.vscode
