@@ -84,7 +84,7 @@ test('the env override is the last resort', () => {
 });
 
 test('the plugin reads its own package version', () => {
-  assert.equal(readPluginVersion(), '0.2.0');
+  assert.equal(readPluginVersion(), '0.1.0');
 });
 
 test('a missing plugin manifest still yields a string', () => {

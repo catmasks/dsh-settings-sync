@@ -7,7 +7,7 @@ import { asInterval } from "../../data/format.js";
 import { TextField, Toggle } from "../controls.js";
 
 export function SettingsTab({ panel }) {
-    const { credential, defaultPath, drafts, gitEnv, locked, openLogs, pick, recheckEnvironment, setDraft, setFeature, syncing, t } = panel;
+    const { credential, defaultPath, drafts, gitEnv, locked, neverSynced, openLogs, pick, recheckEnvironment, setDraft, setFeature, syncing, t } = panel;
 
   return h(
     "div",
@@ -108,6 +108,16 @@ export function SettingsTab({ panel }) {
           ),
         ),
         h("span", { style: hintText }, t("autoBackupHint")),
+        // 本机还没和仓库同步过任何一次时，定时备份不会运行（首次同步的方向必须
+        // 由人拍板一次）。这个状态不提示的话，用户看到的就是"定时备份开着却一直
+        // 没跑"，而错误日志里只有一轮接一轮的静默跳过。
+        neverSynced && drafts.autoBackupInterval !== 0
+          ? h(
+              "span",
+              { style: { ...hintText, color: "var(--warning, #b8860b)" }, role: "status" },
+              t("autoBackupBlockedHint"),
+            )
+          : null,
       ),
       h(
         "div",

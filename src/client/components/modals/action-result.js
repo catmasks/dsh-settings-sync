@@ -150,6 +150,7 @@ function syncGapsNode(syncGaps, t) {
 export function ActionResultModal({ result, panel, t, onClose }) {
   const {
     installs,
+    orphansRestored,
     settingsSkipped,
     syncGaps,
     enableSkipped,
@@ -185,6 +186,7 @@ export function ActionResultModal({ result, panel, t, onClose }) {
     enableSkipped !== null ||
     rollbackReport !== null ||
     connectionsLine() !== null ||
+    (typeof orphansRestored === "number" && orphansRestored > 0) ||
     restartNeeded === true ||
     settingsRestartRequired === true;
 
@@ -203,6 +205,13 @@ export function ActionResultModal({ result, panel, t, onClose }) {
             null,
             h(AccountingBox, { report: rollbackReport, t }),
             installReportNode(installs, t),
+            typeof orphansRestored === "number" && orphansRestored > 0
+              ? h(
+                  "div",
+                  { style: infoBox, role: "status" },
+                  t("orphansRestored").replace("{n}", String(orphansRestored)),
+                )
+              : null,
             h(SkippedBox, {
               t,
               title: t("settingsSkippedTitle"),

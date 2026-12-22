@@ -353,6 +353,23 @@ export function createGitTransport({ subprocess, workspacePath, repo, branch = '
             const text = (await run('ls-files', ['-z'])).stdout;
             return text.split('\u0000').filter((path) => path !== '');
         },
+        /**
+         * 只读列出某次提交里实际存在的文件路径（-r 递归、--name-only）。
+         *
+         * 与 {@link trackedPaths} 的区别：那个读**本机索引**，这个读**远端提交**。
+         * 恢复时的"孤儿文件"判定必须用后者——本机刚初始化过的工作区索引里什么都没有，
+         * 而远端提交里可能留着一整棵 manifest 不再登记的 skills/。
+         *
+         * 不接受 `--full-tree`：本命令固定工作在 workspace 下，用 `-r --name-only` 即可。
+         * 运行子命令前校验 sha 必须是十六进制提交号，防注入（readAt 同一条规则）。
+         */
+        async treePaths(sha) {
+            requireUrl();
+            if (typeof sha !== 'string' || !/^[0-9a-f]{4,64}$/i.test(sha))
+                fail('git', 'INVALID_COMMIT', 'invalid commit id');
+            const text = (await run('ls-tree', ['-r', '--name-only', sha])).stdout;
+            return text.split('\n').filter((path) => path !== '');
+        },
         // 把仓库里不该再存在的路径从索引里摘掉（工作区文件不动）。
         // 不能用 `git add -A -- <path>`：对"索引里有、工作区里已经没有"的路径，
         // git add 会以 128 退出（pathspec did not match any files），整次备份因此失败。

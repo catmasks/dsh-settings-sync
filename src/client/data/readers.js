@@ -251,6 +251,8 @@ export function createReaders(ctx) {
           writes,
           installs: paths(plan.installs),
           conflicts: paths(plan.conflicts),
+          // 从 git 树补回、manifest 没列的历史孤儿文件，预览里单独标出来。
+          orphans: paths(plan.orphans),
           connections:
             plan.connections && typeof plan.connections.count === "number"
               ? {
@@ -355,6 +357,12 @@ export function createReaders(ctx) {
           typeof parsed.revision === "number" ? parsed.revision : 0,
         hasBaseline,
         remoteEmpty: remoteHead === null || remoteHead === undefined,
+        // 本机最近一次成功同步的时间（备份、恢复或 join 都会写）。null 表示
+        // 本机从未与仓库建立过同步关系——面板据此判断"定时备份为什么一直不跑"。
+        lastSyncAt:
+          typeof parsed.lastSyncAt === "string" && parsed.lastSyncAt !== ""
+            ? parsed.lastSyncAt
+            : null,
         pending: Array.isArray(parsed.pending)
           ? parsed.pending.filter((id) => typeof id === "string")
           : [],

@@ -161,6 +161,9 @@ function fakeCtx(options = {}) {
                     revision: 2,
                     hasBaseline: true,
                     remoteHead: "abc",
+                    // 真实载荷永远带这个字段（publishSyncState 每次都发）；
+                    // null 表示本机从未同步过，面板据此提示定时备份为何不跑。
+                    lastSyncAt: "2026-12-03T05:00:00.000Z",
                     pending: [],
                     snapshots: [
                       {
@@ -348,6 +351,7 @@ test("readers normalise the volatile payloads", async () => {
   assert.equal(state.revision, 2);
   assert.equal(state.hasBaseline, true);
   assert.equal(state.remoteEmpty, false);
+  assert.equal(state.lastSyncAt, "2026-12-03T05:00:00.000Z");
   assert.equal(state.snapshots.length, 1);
   assert.equal(state.snapshots[0].id, "2026-12-03T03-45-08-606Z");
   assert.equal(state.snapshots[0].files, 19);
@@ -658,6 +662,93 @@ test("settings tab renders the two retention inputs with defaults", () => {
   assert.ok(
     inputs.some((node) => node.props.value === 50 || node.props.value === "50"),
     "设置页应当渲染 activityLimit 输入框（默认 50）",
+  );
+});
+
+test("readSyncState treats a missing lastSyncAt as never synced", async () => {
+  // 旧版 Host 的 syncState 载荷没有 lastSyncAt 字段。归一化成 null（未知 → 按
+  // "从未同步"处理会误报常驻警告，但 hasBaseline 仍由旧字段独立表达，所以这里的
+  // null 只表示"没有同步时间"），绝不能让 JSON.parse 或字段缺失炸掉整个读取。
+  const { exports, reset } = loadClient();
+  const { ctx, registered } = fakeCtx();
+  const describe = ctx.remote.settings.describe;
+  ctx.remote.settings.describe = async () => {
+    const result = await describe();
+    const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
+    const state = JSON.parse(entry.value.syncState);
+    delete state.lastSyncAt;
+    entry.value.syncState = JSON.stringify(state);
+    return result;
+  };
+  reset();
+  exports.apply(ctx);
+  const injected = registered[0].meta.inject();
+  const state = await injected.readSyncState();
+  assert.equal(state.lastSyncAt, null);
+});
+
+test("settings tab warns that scheduled backup is inactive before the first sync", async () => {
+  const { exports, reset } = loadClient();
+  const { ctx, registered } = fakeCtx({
+    value: { repo: "owner/repo", branch: "main", autoBackupInterval: 60 },
+  });
+  const describe = ctx.remote.settings.describe;
+  ctx.remote.settings.describe = async () => {
+    const result = await describe();
+    const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
+    const state = JSON.parse(entry.value.syncState);
+    state.lastSyncAt = null;
+    entry.value.syncState = JSON.stringify(state);
+    return result;
+  };
+  reset();
+  exports.apply(ctx);
+  const injected = registered[0].meta.inject();
+  const component = registered[0].component;
+  const t = (key) => key;
+
+  reset();
+  renderDeep(component({ ...injected, t }), reset);
+  // 等 syncState 的异步读取 settle，再进设置页渲染。
+  await new Promise((r) => setImmediate(r));
+  const tree = renderDeep(component({ ...injected, t }), reset);
+  const tabs = flatten(tree).filter(
+    (node) => node.type === "button" && node.props.role === "tab",
+  );
+  tabs[3].props.onClick(); // 设置页
+  reset();
+  const rendered = renderDeep(component({ ...injected, t }), reset);
+  assert.ok(
+    JSON.stringify(rendered).includes("autoBackupBlockedHint"),
+    "未同步 + 定时备份已选间隔时，设置页应当显示提示",
+  );
+});
+
+test("settings tab hides the first-sync hint once a sync has happened", async () => {
+  // 默认夹具带 lastSyncAt：同步已建立，提示必须消失，且间隔为 0 时也不显示。
+  const { exports, reset } = loadClient();
+  const { ctx, registered } = fakeCtx({
+    value: { repo: "owner/repo", branch: "main", autoBackupInterval: 60 },
+  });
+  reset();
+  exports.apply(ctx);
+  const injected = registered[0].meta.inject();
+  const component = registered[0].component;
+  const t = (key) => key;
+
+  reset();
+  renderDeep(component({ ...injected, t }), reset);
+  await new Promise((r) => setImmediate(r));
+  const tree = renderDeep(component({ ...injected, t }), reset);
+  const tabs = flatten(tree).filter(
+    (node) => node.type === "button" && node.props.role === "tab",
+  );
+  tabs[3].props.onClick();
+  reset();
+  const rendered = renderDeep(component({ ...injected, t }), reset);
+  assert.ok(
+    !JSON.stringify(rendered).includes("autoBackupBlockedHint"),
+    "已经同步过时不应显示首次同步提示",
   );
 });
 

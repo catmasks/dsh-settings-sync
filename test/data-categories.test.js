@@ -123,6 +123,34 @@ test('UI namespaces are filtered by the portable prefix list', async () => {
   assert.deepEqual(Object.keys(parsed.namespaces).sort(), ['dsh-client-ui', 'pet'])
 })
 
+test('UI namespaces use the 0.3.0 settings.describe() API when describeAll is gone', async () => {
+  // DSH 0.3.0 移除了 describeAll，改为 describe({ redactSecrets }) 一次返回全部条目。
+  // 只认 describeAll 会让 UI 偏好在 0.3.0 上静默备份成空。
+  let sawOptions
+  const settings = {
+    describe: async (options) => {
+      sawOptions = options
+      return [
+        { ns: 'pet', value: { a: 1 }, revision: 2 },
+        { ns: 'theme', value: { dark: true }, revision: 4 },
+        { ns: 'session-log-deepseek', value: { secret: true }, revision: 1 },
+      ]
+    },
+    replace: async () => {},
+  }
+  const ports = createDataCollectors({ fs: memFs(), homeDir: HOME, settings })
+  const out = await ports.readUiNamespaces()
+  assert.deepEqual(sawOptions, { redactSecrets: true })
+  const parsed = JSON.parse(out['ui/namespaces.json'])
+  assert.deepEqual(Object.keys(parsed.namespaces).sort(), ['pet', 'theme'])
+  assert.deepEqual(parsed.namespaces.theme, { value: { dark: true }, revision: 4 })
+})
+
+test('readUiNamespaces returns undefined when neither settings API is available', async () => {
+  const ports = createDataCollectors({ fs: memFs(), homeDir: HOME, settings: { replace: async () => {} } })
+  assert.equal(await ports.readUiNamespaces(), undefined)
+})
+
 test('prompts are an existence-only snapshot of the profile patch', async () => {
   const patchPath = join('D:', 'profile', 'cordis.patch.yml')
   const fs = memFs({ [patchPath]: 'id: x\nconfig:\n  systemPrompt: hello\n' })

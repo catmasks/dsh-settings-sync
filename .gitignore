@@ -4,6 +4,5 @@
 node_modules
 
 # 开发工具和配置
-.mnemon
 .idea
 .vscode

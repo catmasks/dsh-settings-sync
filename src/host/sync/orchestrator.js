@@ -3,11 +3,11 @@
  * 纯逻辑 + 注入端口（transport、state、writer、flag reader）。
  * 这里不直接 import 服务、不碰网络、不写 DSH——那些都在端口里。
  */
-import { COMMIT_MESSAGE, COMMIT_PREFIX, DATA_PATHS, DEFAULT_MAX_SNAPSHOTS, DEFAULT_MAX_TOTAL_MEGABYTES, DEFAULT_REMOTE_HISTORY_LIMIT, ENABLE_TIMEOUT_MS, PLUGIN_ID, AGENT_INSTRUCTIONS_PATH, CREDENTIAL_HELPER_HINT, EXCLUDED_SETTINGS_PATH, FOREIGN_SETTINGS_PREFIX, INVENTORY_PATH, MANIFEST_PATH, MAX_CONFLICT_PAYLOAD_BYTES, MAX_TOTAL_BYTES, MCP_CONNECTIONS_PATH, PLUGIN_DATA_PREFIX, PROMPTS_PATH, UI_NAMESPACE_PATH, LEGACY_SHARED_PATH, LEGACY_MACHINE_PREFIX, commitMessageFor, } from '../core/constants.js';
+import { COMMIT_MESSAGE, COMMIT_PREFIX, DATA_PATHS, DEFAULT_MAX_SNAPSHOTS, DEFAULT_MAX_TOTAL_MEGABYTES, DEFAULT_REMOTE_HISTORY_LIMIT, ENABLE_TIMEOUT_MS, PLUGIN_ID, AGENT_INSTRUCTIONS_PATH, CREDENTIAL_HELPER_HINT, EXCLUDED_SETTINGS_PATH, FOREIGN_SETTINGS_PREFIX, INVENTORY_PATH, MANIFEST_PATH, MAX_CONFLICT_PAYLOAD_BYTES, MAX_FILE_BYTES, MAX_TOTAL_BYTES, MCP_CONNECTIONS_PATH, PLUGIN_DATA_PREFIX, PROMPTS_PATH, UI_NAMESPACE_PATH, LEGACY_SHARED_PATH, LEGACY_MACHINE_PREFIX, commitMessageFor, } from '../core/constants.js';
 import { fail, redactError } from '../core/errors.js';
 import { hashMapFromManifest, planRestore, unresolvedConflicts } from './differ.js';
 import { connectionsToJson, isStorableConnection, mergeConnection, parseConnections, sanitizeConnectionSet, } from '../mcp/mcp-connections.js';
-import { buildManifest, isTextPath, normalizeJson, sha256, validateData, validateEntry, validateManifest, verifyBlob, } from '../core/manifest.js';
+import { buildManifest, isTextPath, normalizeJson, safePath, sha256, validateData, validateEntry, validateManifest, validateText, verifyBlob, } from '../core/manifest.js';
 import { diffText } from '../core/text-diff.js';
 import { guardFeature, guardSyncLayers, isDataEnabled } from '../core/feature-registry.js';
 import { describeMissingSettings, missingConnectionSettings } from '../core/setup-check.js';
@@ -218,6 +218,107 @@ function staleRepoPaths(trackedPaths, files, machineId, owned) {
         stale.push(path);
     }
     return stale;
+}
+/**
+ * 孤儿路径的发现、读取与校验：manifest 没列、但 git 树里确实存在的文件。
+ *
+ * 背景（用户实际踩到的坑）：某台机器备份时本机没有 skills 目录，readTree() 返回
+ * undefined，collectFiles() 于是不认领 skills/ 前缀，manifest 里 skills 段为 0。
+ * 可远端 git 树里还留着上一版写下的 119 个技能文件。恢复只按 manifest 列路径写，
+ * 于是这些技能永远回不到本机；下次备份又因为本机没目录而继续不认领——成了既不被
+ * 恢复、也不被更新的僵尸数据。
+ *
+ * 修法分三步，全部限定在**文件形态**类别（skills / agent-presets / plugin-data /
+ * agent-instructions），因为只有这些类别"仓库里的文件"与"DSH 里生效的内容"是同一份：
+ * 1. 取远端提交的真实文件列表（git ls-tree），减去 manifest 已列路径，得到孤儿候选；
+ * 2. 只保留当前开启的类别前缀，过 safePath / isTextPath / 大小上限，逐个读原文并验哈希
+ *    与文本安全（私钥、!!js 一律拒收）；
+ * 3. 把这些文件并进恢复条目，走与 manifest 条目完全相同的三方比对、冲突处理、回滚与
+ *    数据写回端口。这样预览看到的就是恢复真正会写的，不会出现"预览没列却写了"。
+ *
+ * 明确不认领 settings/、plugins/、mcp/：那些是插件配置与机器启用状态，仓库文件不等于
+ * 本机生效值，跨机器镜像会写出错误的东西；而且它们的历史孤儿本就有 owned 语义在
+ * backup 侧处理。
+ */
+/** 某个路径落在哪个文件形态类别里（只认文件形态的四类；否则 undefined）。 */
+function orphanCategoryFor(path) {
+    if (path.startsWith('skills/'))
+        return 'skills';
+    if (path.startsWith('agent-presets/'))
+        return 'agentPresets';
+    if (path.startsWith(PLUGIN_DATA_PREFIX))
+        return 'pluginData';
+    if (path === AGENT_INSTRUCTIONS_PATH)
+        return 'agentInstructions';
+    return undefined;
+}
+/**
+ * 从 git 树路径里挑出应该补进恢复的孤儿文件（纯函数，不做 I/O）。
+ *
+ * @param {string[]} treePaths git ls-tree 列出的路径。
+ * @param {Record<string,unknown>} remoteHashes manifest 已列 path -> sha256。
+ * @param {Record<string,boolean>} flags 当前数据类开关。
+ * @returns {string[]} 需要读取的孤儿路径（已过 safePath 与类别开关）。
+ */
+function selectOrphanPaths(treePaths, remoteHashes, flags) {
+    if (!Array.isArray(treePaths))
+        return [];
+    const candidates = [];
+    for (const path of treePaths) {
+        if (typeof path !== 'string' || path === '' || Object.hasOwn(remoteHashes, path))
+            continue;
+        const category = orphanCategoryFor(path);
+        if (category === undefined || isDataEnabled(flags, category) === false)
+            continue;
+        try {
+            safePath(path, 'restore');
+        }
+        catch {
+            continue; // 仓库里的怪路径：不猜、不读、不写。
+        }
+        candidates.push(path);
+    }
+    return candidates;
+}
+/**
+ * 计算从 git 树补进来的孤儿文件哈希，用 sha256 现算（manifest 里没有它的条目）。
+ *
+ * @param {string[]} paths 孤儿路径。
+ * @param {(path: string) => Promise<string>} readFile 读远端原文。
+ * @param {number} maxTotalBytes 本轮剩余的总量额度（含已列条目的字节）。
+ * @returns {Promise<{ hashes: Record<string,string>, entries: Record<string,unknown>, skipped: string[] }>}
+ */
+async function readOrphanEntries(paths, readFile, maxTotalBytes) {
+    const hashes = {};
+    const entries = {};
+    const skipped = [];
+    let total = 0;
+    for (const path of paths) {
+        let text;
+        try {
+            text = await readFile(path);
+        }
+        catch {
+            skipped.push(path); // 读不到就跳过，绝不让一条孤儿拖垮整次恢复。
+            continue;
+        }
+        const bytes = Buffer.byteLength(text, 'utf8');
+        if (bytes > MAX_FILE_BYTES || total + bytes > maxTotalBytes) {
+            skipped.push(path); // 孤儿是补充，超额度就跳过而不是让恢复失败。
+            continue;
+        }
+        try {
+            validateText(text, path); // 私钥块、!!js、路径安全都在这里拦。
+        }
+        catch {
+            skipped.push(path);
+            continue;
+        }
+        total += bytes;
+        hashes[path] = sha256(text);
+        entries[path] = text;
+    }
+    return { hashes, entries, skipped };
 }
 /**
  * 把一条 git 提交翻译成面板能直接渲染的形状。
@@ -1201,14 +1302,65 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
         // 只对无人值守（auto）且不是指定历史版本（target === null）的线短路；
         // 用户手点恢复、或明确回退某个版本，都不该被吞掉。
         const remoteHeadNow = await transport.head();
+        // 注意：这个短路不能抢在孤儿扫描之前无脑返回。用户实际踩到的坑正是——远端 HEAD
+        // 与 lastRestoredHead 相等（上一次恢复确实到过这一版），但那一版遗留的 skills/
+        // 孤儿从没被认领。若在这里就返回 up-to-date，定时恢复永远没机会补这些文件。
+        // 所以先做一次只读的孤儿探测：只有"没有任何待补孤儿"时才按 HEAD 短路。
+        let pendingOrphans = false;
         if (options.auto === true && target === null
-            && remoteHeadNow !== null && remoteHeadNow === baseline.lastRestoredHead) {
+            && remoteHeadNow !== null && remoteHeadNow === baseline.lastRestoredHead
+            && typeof transport.treePaths === 'function') {
+            try {
+                const treePaths = await transport.treePaths(remoteHeadNow);
+                const candidates = selectOrphanPaths(treePaths, hashMapFromManifest(manifest), currentFlags());
+                // 只有"孤儿还没进基线"或"基线里的哈希与 git 树里那份不同"才算待补。
+                // 已经补过、内容也没变的孤儿若也算 pending，就会每个定时周期重复恢复同一版
+                // ——正是另一份文档记过的"每 2 分钟重复成功"症状。孤儿按文本读取，这里
+                // 用 readOrphanEntries 拿到哈希，与基线逐条比对。
+                if (candidates.length > 0) {
+                    const baselineHashes = baseline.fileHashes ?? {};
+                    const read = await readOrphanEntries(candidates, (path) => transport.read(path), maxTotalBytes());
+                    pendingOrphans = candidates.some((path) => read.hashes[path] !== undefined && read.hashes[path] !== baselineHashes[path]);
+                }
+            }
+            catch {
+                // 探测失败就退回原来的短路行为：孤儿补登记本来就是尽力而为。
+            }
+        }
+        if (options.auto === true && target === null
+            && remoteHeadNow !== null && remoteHeadNow === baseline.lastRestoredHead && !pendingOrphans) {
             return { upToDate: true, remoteHead: remoteHeadNow, revision: manifest.revision };
         }
-        const entries = target === null
-            ? await readRemoteEntries(manifest)
-            : await readRemoteEntries(manifest, (path) => transport.readAt(target, path));
+        const readEntryFile = target === null
+            ? (path) => transport.read(path)
+            : (path) => transport.readAt(target, path);
+        const entries = await readRemoteEntries(manifest, readEntryFile);
         const remoteHashes = hashMapFromManifest(manifest);
+        // 补登记"孤儿文件"：git 树里存在、但 manifest 没列的历史文件（典型是一整棵
+        // skills/）。它们不是"远端有意改动"，而是某次备份时本机没有那个模块、collectFiles
+        // 没认领前缀留下的。不认领它们，恢复就永远写不回本机，备份也永远不重新登记。
+        // 只读、按类别开关过滤，且必须过与远端条目同样的安全校验；读取失败或超限的
+        // 孤儿只跳过，不连累整次恢复。
+        const orphans = { paths: [], hashes: {}, entries: {}, skipped: [] };
+        if (typeof transport.treePaths === 'function') {
+            try {
+                const treeRef = target ?? remoteHeadNow ?? await transport.localHead();
+                const treePaths = await transport.treePaths(treeRef);
+                const candidates = selectOrphanPaths(treePaths, remoteHashes, currentFlags());
+                const listedBytes = manifest.entries.reduce((sum, entry) => sum + entry.size, 0);
+                const read = await readOrphanEntries(candidates, readEntryFile, Math.max(0, maxTotalBytes() - listedBytes));
+                orphans.paths = candidates.filter((path) => Object.hasOwn(read.entries, path));
+                orphans.hashes = read.hashes;
+                orphans.entries = read.entries;
+                orphans.skipped = read.skipped;
+                Object.assign(entries, read.entries);
+                Object.assign(remoteHashes, read.hashes);
+            }
+            catch {
+                // 孤儿补登记是兜底，不是主路径：ls-tree 失败（老 transport、空仓库、
+                // git 暂时不可用）时保持原行为，manifest 里的文件照常恢复。
+            }
+        }
         const localHashes = await localFileHashes(Object.keys(remoteHashes));
         const policy = getPolicy();
         // 定时恢复在「本机优先」下自动保留本机；手动恢复绝不替用户选边。
@@ -1240,7 +1392,7 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
             }
             return item;
         });
-        return { manifest, entries, baselineHashes, remoteHashes, localHashes, policy, applicable };
+        return { manifest, entries, baselineHashes, remoteHashes, localHashes, policy, applicable, orphans };
     }
     /** Which planned paths would actually be written, in write order. */
     function writablePaths(applicable, machineId) {
@@ -1500,6 +1652,24 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
             guardFeature(currentFlags(), 'backup');
             guardSyncLayers(currentFlags());
             await guardCredentialHelper();
+            // 定时备份在「本机从未与仓库同步过」时拒绝运行。
+            //
+            // 卸载重装后（或新机器首次配置仓库），本机工作区是全新 git init 出来的，
+            // `lastSyncAt === null` 说明还没有任何一次成功的备份、恢复或 join 建立过
+            // 同步关系。此时定时备份每轮都会撞上历史分叉（needs-divergence-choice），
+            // 而定时器没有地方弹窗，结果必然是一轮失败记录接一轮失败记录。
+            //
+            // 首次同步的方向（本机覆盖 / 仓库覆盖）必须由人拍板一次，所以无人值守的
+            // 自动线在这里直接停住；用户手动点一次备份或恢复之后 lastSyncAt 落下，
+            // 这条守卫自然消失。手动调用（auto !== true）不受影响：面板能弹窗，
+            // 分叉选择本来就是给那次点击准备的。
+            //
+            // 预检必须放在 collectFiles() 之前：这是一次注定失败的运行，一个字节
+            // 都不该采集。
+            const baselineBeforeCollect = state.get();
+            if (options.auto === true && baselineBeforeCollect.lastSyncAt === null && options.overwriteRemote !== true) {
+                return { status: 'auto-blocked-until-first-sync' };
+            }
             const { files, owned, excluded } = await collectFiles();
             const newHashes = fileHashes(files);
             const baseline = state.get();
@@ -1667,7 +1837,7 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
             if (plan.upToDate === true) {
                 return { status: 'up-to-date', remoteHead: plan.remoteHead };
             }
-            const { manifest, entries, baselineHashes, remoteHashes, policy, applicable } = plan;
+            const { manifest, entries, baselineHashes, remoteHashes, policy, applicable, orphans } = plan;
             // 在动任何东西之前停下，把冲突路径交回调用方。规划器不能替用户选边，而面板只有
             // 被告知哪些路径撞了，才能给出逐路径选择。此时一个字节都还没写，所以这是一次
             // 纯只读预览。
@@ -1919,6 +2089,11 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
                     status: 'restored',
                     revision: manifest.revision,
                     files: toApply.length,
+                    // 从 git 树补登记的历史孤儿文件数（典型是一整棵旧 skills/）。面板报出来，
+                    // 用户才知道"那些老技能怎么又回来了"，而不是以为恢复偷偷多写了东西。
+                    ...(orphans === undefined || orphans.paths.length === 0
+                        ? {}
+                        : { orphansRestored: orphans.paths.length }),
                     ...(settingsSkipped.length === 0 ? {} : { settingsSkipped }),
                     ...(installOutcome === undefined ? {} : { installs: installOutcome }),
                     ...(connections.applied === 0 && connections.error === undefined
@@ -1962,7 +2137,7 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
             guardFeature(currentFlags(), 'restore');
             guardSyncLayers(currentFlags());
             const chosen = decision ?? getDecision();
-            const { manifest, entries, policy, applicable } = await planRemoteRestore(chosen);
+            const { manifest, entries, policy, applicable, orphans } = await planRemoteRestore(chosen);
             const machineId = await state.ensureMachineId();
             const toApply = writablePaths(applicable, machineId);
             const unresolved = unresolvedConflicts(applicable);
@@ -2016,6 +2191,11 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
                 // 他唯一需要读内容才能拍板的地方。
                 ...(unresolved.length === 0 ? {} : { conflictDetails: await conflictDetails(unresolved, entries) }),
                 connections,
+                // 从 git 树补登记、不在 manifest 里的历史孤儿文件。它们也在 writes 里，
+                // 这里单列一份给面板标"从仓库补回"，免得用户以为恢复凭空多写了文件。
+                ...(orphans === undefined || orphans.paths.length === 0
+                    ? {}
+                    : { orphans: orphans.paths }),
             };
         },
         async resolve(decision) {

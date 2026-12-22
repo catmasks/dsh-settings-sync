@@ -810,6 +810,78 @@ test('backup stops and asks when this machine shares no history with the remote'
   assert.equal(state.get().revision, 0)
 })
 
+test('a scheduled backup refuses to run before the first successful sync', async () => {
+  // 卸载重装（或全新机器）后本机基线只是 ensureLocalBaseline 的本地记录：
+  // lastSyncAt 为 null 意味着从未与仓库建立同步关系。此时定时备份每轮都会
+  // 撞上历史分叉询问，而定时器无法弹窗——必然一轮失败接一轮失败。所以无人值守
+  // 的 auto 线必须直接短路，把首次同步的方向留给人拍板。
+  const state = memState()
+  const base = remoteRepo()
+  const otherPath = 'settings/plugins/dsh-other.json'
+  const otherPayload = normalizeJson({ id: 'dsh-other', config: { theme: 'light' } })
+  base.publish({ 'manifest.json': manifestFor({ [otherPath]: otherPayload }, 3), [otherPath]: otherPayload })
+  const calls = []
+  const remote = {
+    ...base,
+    historyState: async () => { calls.push('history'); return 'unrelated' },
+    adoptRemoteHistory: async () => { calls.push('adopt'); return base.head() },
+    commitAndPush: async (paths) => { calls.push('push'); return base.commitAndPush(paths) },
+  }
+  const writer = writerWith({ 'dsh-pet': { theme: 'dark' } })
+  const orc = createOrchestrator({ transport: remote, state, writer, flags, getPolicy: () => 'local' })
+  await orc.ensureLocalBaseline()
+
+  const result = await orc.backup(undefined, { auto: true })
+
+  assert.equal(result.status, 'auto-blocked-until-first-sync')
+  // 短路必须发生在任何联网动作之前：historyState、adoptRemoteHistory、commitAndPush
+  // 一个都不该被调用。工作区镜像在 ensureLocalBaseline 时就已写下（manifest.json 存在
+  // 是基线的正常状态），判据是 lastSyncAt 仍为 null 且没有推送。
+  assert.deepEqual(calls, [])
+  assert.equal(state.get().lastSyncAt, null)
+  assert.equal(state.get().revision, 1, 'baseline stays untouched')
+  // 历史里没有假失败：这轮跳过由状态行提示，不把时间线刷成错误墙。
+  assert.deepEqual(await state.listHistory(), [])
+})
+
+test('a scheduled backup runs again once a manual backup has established the sync', async () => {
+  // 用户手动点了一次备份（或恢复）之后，lastSyncAt 落下，守卫自然消失。
+  const state = memState()
+  const remote = remoteRepo()
+  const writer = writerWith({ 'dsh-pet': { theme: 'dark' } })
+  const orc = createOrchestrator({ transport: remote, state, writer, flags, getPolicy: () => 'local' })
+  await orc.ensureLocalBaseline()
+
+  const blocked = await orc.backup(undefined, { auto: true })
+  assert.equal(blocked.status, 'auto-blocked-until-first-sync')
+
+  const manual = await orc.backup()
+  assert.equal(manual.status, 'backed-up')
+  assert.ok(state.get().lastSyncAt !== null, 'manual backup must establish lastSyncAt')
+
+  writer.current()['dsh-pet'] = { theme: 'dark', round: 1 }
+  const auto = await orc.backup(undefined, { auto: true })
+  assert.equal(auto.status, 'backed-up', 'scheduled backup resumes after the first sync')
+})
+
+test('a manual backup is never blocked by the first-sync guard', async () => {
+  // 面板能弹窗处理分叉，所以手动路径必须保持原行为：仍停在 needs-divergence-choice，
+  // 而不是被 auto 守卫吞掉。
+  const state = memState()
+  const base = remoteRepo()
+  const otherPath = 'settings/plugins/dsh-other.json'
+  const otherPayload = normalizeJson({ id: 'dsh-other', config: { theme: 'light' } })
+  base.publish({ 'manifest.json': manifestFor({ [otherPath]: otherPayload }, 3), [otherPath]: otherPayload })
+  const remote = {
+    ...base,
+    historyState: async () => 'unrelated',
+  }
+  const orc = createOrchestrator({ transport: remote, state, writer: writerWith({ 'dsh-pet': { theme: 'dark' } }), flags, getPolicy: () => 'local' })
+
+  const result = await orc.backup()
+  assert.equal(result.status, 'needs-divergence-choice')
+})
+
 test('backup with overwriteRemote rebuilds on the remote history and keeps counting from it', async () => {
   // 用户选了"用本机覆盖仓库"：先把本地提交接到远端历史之上，再推一次普通快进。
   // revision 必须接着远端的编号往下数——用本机那份更旧的编号推上去，
@@ -2943,10 +3015,18 @@ test('a manual backup does not create a new local snapshot', async () => {
 test('an automatic backup creates a new local snapshot', async () => {
   const state = memState()
   const remote = remoteRepo()
-  const orc = createOrchestrator({ transport: remote, state, writer: writerWith({ 'dsh-pet': { theme: 'dark' } }), flags })
+  const writer = writerWith({ 'dsh-pet': { theme: 'dark' } })
+  const orc = createOrchestrator({ transport: remote, state, writer, flags })
   await orc.ensureLocalBaseline()
   const before = await state.listSnapshots()
 
+  // 定时备份在首次同步之前不运行（见 auto-blocked 用例）：先用一次手动备份建立
+  // 同步关系——这正是面板要求用户做的事——再让定时线接管。
+  const manual = await orc.backup()
+  assert.equal(manual.status, 'backed-up')
+
+  // Change the content; otherwise the auto round is a no-changes and produces no snapshot.
+  writer.current()['dsh-pet'] = { theme: 'dark', round: 1 }
   const result = await orc.backup(undefined, { auto: true })
   assert.equal(result.status, 'backed-up')
   const after = await state.listSnapshots()
@@ -3102,7 +3182,9 @@ test('automatic snapshots are pruned to getMaxSnapshots()', async () => {
     // Change the content each round; otherwise every backup after the first is
     // a no-changes and produces no snapshot at all.
     writer.current()['dsh-pet'] = { theme: 'dark', round: i }
-    const result = await orc.backup(undefined, { auto: true })
+    // Round 0 is the manual first sync (auto is blocked until one happened);
+    // the rest are scheduled rounds.
+    const result = await orc.backup(undefined, i === 0 ? undefined : { auto: true })
     assert.equal(result.status, 'backed-up')
   }
   assert.equal(state._snapshots.size, 2)
@@ -3199,6 +3281,91 @@ test('a skill document survives backup, rollback and restore without being JSON-
   // 写回的是原文：既没有 JSON 引号，也没有被转义的换行。
   assert.equal(disk.get('skills/onemore/agents/onemore-analyze.md'), fromRepo)
   assert.equal(state.files.get('skills/onemore/agents/onemore-analyze.md'), fromRepo)
+})
+
+test('orphan skill files in the git tree are adopted by restore even when the manifest omits them', async () => {
+  // 用户实际踩到的坑：某台机器备份时本机没有 skills 目录，collectFiles() 不认领 skills/
+  // 前缀，manifest 的 skills 段变成 0；可 git 树里还留着上一版写下的技能文件。恢复只按
+  // manifest 列路径写，那些技能永远回不到本机，备份也永远不重新登记——成了僵尸数据。
+  const state = memState()
+  const remote = remoteRepo()
+  const orphanPath = 'skills/find-skills/SKILL.md'
+  const orphanText = '# find-skills\n' + 'a'.repeat(200)
+  const listedPath = 'settings/shared.json'
+  const listedText = '{"theme":"dark"}\n'
+  // 仓库里只有一份"正常"清单条目；孤儿技能不在 manifest 里，但 git 树里有。
+  remote.publish({
+    'manifest.json': manifestFor({ [listedPath]: listedText }, 1),
+    [listedPath]: listedText,
+    [orphanPath]: orphanText,
+  })
+  remote.treePaths = async () => Array.from(remote.files.keys())
+  // 本机还没有 skills 目录：这正是 readTree() 返回 undefined 的条件。
+  const disk = new Map()
+  const dataPorts = {
+    readSkills: async () => Object.fromEntries(disk),
+    applySkills: async (entries) => {
+      let n = 0
+      for (const [path, text] of Object.entries(entries)) {
+        if (!path.startsWith('skills/')) continue
+        disk.set(path, text)
+        n += 1
+      }
+      return n
+    },
+  }
+  const writer = Object.assign(writerWith({}), dataPorts)
+  const orc = createOrchestrator({ transport: remote, state, writer, flags, dataPorts })
+
+  // 预览必须把孤儿列进 writes，否则"预览没列却写了"会让用户失去信任。
+  const preview = await orc.preview({})
+  assert.equal(preview.status, 'preview')
+  assert.ok(preview.writes.some((item) => item.path === orphanPath), 'preview must list the orphan')
+  assert.ok(preview.orphans.includes(orphanPath), 'preview must label it as adopted from the git tree')
+
+  const restored = await orc.restore({})
+  assert.equal(restored.status, 'restored')
+  assert.equal(restored.orphansRestored, 1, 'restore reports the orphan it adopted')
+  assert.equal(disk.get(orphanPath), orphanText, 'orphan content is written back verbatim')
+  assert.equal(state.files.get(orphanPath), orphanText, 'orphan enters the baseline so the next backup re-registers it')
+
+  // manifest 故意仍未列这个孤儿（这正是历史遗留的情形）。下一次备份必须按本机
+  // 现在已有的 skills 目录重新认领它，写进新的 manifest——这才是"重新登记"。
+  // 这里用一个采集端口把孤儿再次交回备份，断言它出现在工作区与清单中。
+  const backed = await orc.backup()
+  assert.equal(backed.status, 'backed-up')
+  const nextManifest = JSON.parse(state.files.get('manifest.json'))
+  assert.ok(nextManifest.entries.some((e) => e.path === orphanPath), 'backup re-registers the orphan into the manifest')
+
+  // 安全网：孤儿也过 validateText。内容里塞进私钥块时必须被拒收，绝不写回本机。
+  const badRemote = remoteRepo()
+  const badPath = 'skills/leaky/SKILL.md'
+  const badText = '-----BEGIN RSA PRIVATE KEY-----\nsecret\n-----END RSA PRIVATE KEY-----\n'
+  badRemote.publish({
+    'manifest.json': manifestFor({ [listedPath]: listedText }, 1),
+    [listedPath]: listedText,
+    [badPath]: badText,
+  })
+  badRemote.treePaths = async () => Array.from(badRemote.files.keys())
+  const badDisk = new Map()
+  const badPorts = {
+    readSkills: async () => Object.fromEntries(badDisk),
+    applySkills: async (entries) => {
+      for (const [path, text] of Object.entries(entries)) {
+        if (path.startsWith('skills/')) badDisk.set(path, text)
+      }
+      return 1
+    },
+  }
+  const badOrc = createOrchestrator({
+    transport: badRemote,
+    state: memState(),
+    writer: Object.assign(writerWith({}), badPorts),
+    flags,
+    dataPorts: badPorts,
+  })
+  await badOrc.restore({})
+  assert.equal(badDisk.has(badPath), false, 'a secret-bearing orphan must never be written back')
 })
 
 test('plugin private config travels through a backup and comes back on another machine', async () => {

@@ -118,6 +118,7 @@ var messages = {
     autoRestore: "\u5B9A\u65F6\u6062\u590D",
     autoRestoreHint: "\u6309\u6240\u9009\u95F4\u9694\u7528\u4ED3\u5E93\u5907\u4EFD\u66F4\u65B0\u672C\u673A\uFF0C\u4E24\u9879\u5B9A\u65F6\u4EFB\u52A1\u53EF\u540C\u65F6\u5173\u95ED\u3002",
     autoBackupOff: "\u5173\u95ED",
+    autoBackupBlockedHint: "\u672C\u673A\u5C1A\u672A\u4E0E\u4ED3\u5E93\u540C\u6B65\u8FC7\uFF1A\u5B9A\u65F6\u5907\u4EFD\u6682\u4E0D\u751F\u6548\uFF0C\u8BF7\u5148\u624B\u52A8\u300C\u7ACB\u5373\u5907\u4EFD\u300D\u6216\u300C\u6062\u590D\u300D\u4E00\u6B21\uFF08\u9996\u6B21\u9700\u9009\u62E9\u672C\u673A\u8986\u76D6\u6216\u4ED3\u5E93\u8986\u76D6\uFF09\uFF0C\u4E4B\u540E\u81EA\u52A8\u542F\u7528\u3002",
     autoBackup2m: "\u6BCF 2 \u5206\u949F\uFF08\u8C03\u8BD5\uFF09",
     autoBackup1h: "\u6BCF 1 \u5C0F\u65F6",
     autoBackup3h: "\u6BCF 3 \u5C0F\u65F6",
@@ -301,11 +302,14 @@ var messages = {
     previewTitle: "\u6062\u590D\u524D\u7684\u786E\u8BA4",
     previewHint: "\u4EE5\u4E0B\u662F\u7528\u4ED3\u5E93\u5907\u4EFD\u66F4\u65B0\u672C\u673A\u65F6\u7684\u53D8\u66F4\uFF0C\u786E\u8BA4\u524D\u4E0D\u5199\u5165\u4EFB\u4F55\u5185\u5BB9\u3002",
     previewWrites: "\u5C06\u5199\u5165\u7684\u8BBE\u7F6E",
+    previewOrphans: "\u4ECE\u4ED3\u5E93\u8865\u56DE\u7684\u5386\u53F2\u6587\u4EF6",
+    previewOrphansHint: "\u8FD9\u4E9B\u6587\u4EF6\u5728\u5907\u4EFD\u6E05\u5355\u91CC\u6CA1\u6709\u767B\u8BB0\uFF0C\u4F46\u5B58\u5728\u4E8E\u4ED3\u5E93\u4E2D\uFF0C\u6062\u590D\u65F6\u4F1A\u8865\u56DE\u672C\u673A\u3002",
     previewInstalls: "\u5C06\u5B89\u88C5\u7684\u63D2\u4EF6",
     previewNoWrites: "\u4ED3\u5E93\u5907\u4EFD\u4E0E\u672C\u673A\u4E00\u81F4\uFF0C\u65E0\u9700\u5199\u5165\u3002",
     previewConnections: "\u5C06\u6062\u590D\u7684 MCP \u8FDE\u63A5",
     connectionsApplied: "\u5DF2\u63A5\u5165 {n} \u6761 MCP \u8FDE\u63A5",
     connectionsSkipped: "\uFF08\u53E6\u6709 {n} \u6761\u65E0\u6CD5\u5199\u5165\uFF09",
+    orphansRestored: "\u4ECE\u4ED3\u5E93\u8865\u56DE {n} \u4E2A\u5386\u53F2\u6587\u4EF6\uFF08\u5907\u4EFD\u6E05\u5355\u91CC\u6CA1\u6709\u767B\u8BB0\uFF09",
     previewConnectionsWithheldHint: "\u4EE5\u4E0B\u8FDE\u63A5\u7684\u51ED\u636E\u4E0D\u968F\u4ED3\u5E93\u4F20\u8F93\uFF0C\u6062\u590D\u540E\u9700\u5728\u672C\u673A\u91CD\u65B0\u586B\u5199\uFF1A",
     previewHasConflicts: "\u4EE5\u4E0B\u8BBE\u7F6E\u4E0E\u4ED3\u5E93\u51B2\u7A81\uFF0C\u6062\u590D\u5C06\u505C\u5728\u51B2\u7A81\u5904\uFF0C\u968F\u540E\u9010\u9879\u786E\u8BA4\u3002",
     previewCancelled: "\u5DF2\u53D6\u6D88\u6062\u590D\uFF0C\u672C\u673A\u672A\u505A\u4EFB\u4F55\u4FEE\u6539\u3002",
@@ -453,6 +457,7 @@ var messages = {
     autoRestore: "Scheduled restore",
     autoRestoreHint: "Update this machine from the repository backup at the selected interval. Both schedules may be off.",
     autoBackupOff: "Off",
+    autoBackupBlockedHint: 'This machine has never synced with the repository: scheduled backup stays inactive until you run "Back up now" or "Restore" once (the first run asks whether local or repository wins), then it starts automatically.',
     autoBackup2m: "Every 2 minutes (debug)",
     autoBackup1h: "Every hour",
     autoBackup3h: "Every 3 hours",
@@ -635,11 +640,14 @@ var messages = {
     previewTitle: "Confirm restore",
     previewHint: "Changes made by updating from the repository. Nothing is written before you confirm.",
     previewWrites: "Settings to write",
+    previewOrphans: "Historical files restored from the repository",
+    previewOrphansHint: "These files exist in the repository but are missing from the backup manifest; they will be restored.",
     previewInstalls: "Plugins that will be installed",
     previewNoWrites: "The repository matches this machine; nothing to write.",
     previewConnections: "MCP connections that will be restored",
     connectionsApplied: "Connected {n} MCP connections",
     connectionsSkipped: " ({n} could not be written)",
+    orphansRestored: "Restored {n} historical file(s) from the repository (not listed in the backup manifest)",
     previewConnectionsWithheldHint: "Credentials for these connections do not travel through the repository and must be re-entered here:",
     previewHasConflicts: "These settings conflict with the repository; the restore stops there and asks per path.",
     previewCancelled: "Restore cancelled. Nothing on this machine was changed.",
@@ -909,6 +917,8 @@ function createReaders(ctx) {
           writes,
           installs: paths(plan.installs),
           conflicts: paths(plan.conflicts),
+          // 从 git 树补回、manifest 没列的历史孤儿文件，预览里单独标出来。
+          orphans: paths(plan.orphans),
           connections: plan.connections && typeof plan.connections.count === "number" ? {
             count: Math.max(0, Math.trunc(plan.connections.count)),
             withheld: withheldConnections
@@ -979,6 +989,9 @@ function createReaders(ctx) {
         revision: typeof parsed.revision === "number" ? parsed.revision : 0,
         hasBaseline,
         remoteEmpty: remoteHead === null || remoteHead === void 0,
+        // 本机最近一次成功同步的时间（备份、恢复或 join 都会写）。null 表示
+        // 本机从未与仓库建立过同步关系——面板据此判断"定时备份为什么一直不跑"。
+        lastSyncAt: typeof parsed.lastSyncAt === "string" && parsed.lastSyncAt !== "" ? parsed.lastSyncAt : null,
         pending: Array.isArray(parsed.pending) ? parsed.pending.filter((id) => typeof id === "string") : [],
         // 本地快照列表。读不出来时退回空数组而不是 null：面板要能区分
         // 「这台机器还没有快照」和「整个状态读不到」，后者由 hasBaseline === null 表达。
@@ -1654,6 +1667,33 @@ function RestorePreviewModal({ plan, t, syncing, onConfirm, onCancel }) {
         { style: { ...hintText, margin: "0 0 12px" } },
         t("previewNoWrites")
       ),
+      Array.isArray(plan.orphans) && plan.orphans.length > 0 ? h(
+        "div",
+        { style: { marginBottom: "12px" } },
+        h(
+          "div",
+          {
+            style: { ...hintText, margin: "0 0 6px", fontWeight: 600 }
+          },
+          t("previewOrphans") + t("labelSep") + String(plan.orphans.length)
+        ),
+        h(
+          "p",
+          { style: { ...hintText, margin: "0 0 6px" } },
+          t("previewOrphansHint")
+        ),
+        h(
+          "div",
+          { style: conflictList },
+          plan.orphans.map(
+            (path) => h(
+              "div",
+              { key: "orphan:" + path, style: conflictRow },
+              h("code", { style: conflictPath, title: path }, path)
+            )
+          )
+        )
+      ) : null,
       plan.installs.length > 0 ? h(
         "div",
         { style: { marginBottom: "12px" } },
@@ -2419,6 +2459,7 @@ function syncGapsNode(syncGaps, t) {
 function ActionResultModal({ result, panel, t, onClose }) {
   const {
     installs,
+    orphansRestored,
     settingsSkipped,
     syncGaps,
     enableSkipped,
@@ -2440,7 +2481,7 @@ function ActionResultModal({ result, panel, t, onClose }) {
     ) : "";
     return applied + skipped;
   };
-  const hasDetails = installs !== null || settingsSkipped !== null || syncGaps !== null || enableSkipped !== null || rollbackReport !== null || connectionsLine() !== null || restartNeeded === true || settingsRestartRequired === true;
+  const hasDetails = installs !== null || settingsSkipped !== null || syncGaps !== null || enableSkipped !== null || rollbackReport !== null || connectionsLine() !== null || typeof orphansRestored === "number" && orphansRestored > 0 || restartNeeded === true || settingsRestartRequired === true;
   return h(ModalFrame, {
     t,
     title: t("resultTitle"),
@@ -2455,6 +2496,11 @@ function ActionResultModal({ result, panel, t, onClose }) {
         null,
         h(AccountingBox, { report: rollbackReport, t }),
         installReportNode(installs, t),
+        typeof orphansRestored === "number" && orphansRestored > 0 ? h(
+          "div",
+          { style: infoBox, role: "status" },
+          t("orphansRestored").replace("{n}", String(orphansRestored))
+        ) : null,
         h(SkippedBox, {
           t,
           title: t("settingsSkippedTitle"),
@@ -2715,6 +2761,7 @@ function usePanel({
   conflictsRef.current = conflicts;
   const autoConflictKeyRef = (0, import_react4.useRef)(null);
   const [installs, setInstalls] = (0, import_react4.useState)(null);
+  const [orphansRestored, setOrphansRestored] = (0, import_react4.useState)(null);
   const [settingsSkipped, setSettingsSkipped] = (0, import_react4.useState)(null);
   const [syncGaps, setSyncGaps] = (0, import_react4.useState)(null);
   const [enableSkipped, setEnableSkipped] = (0, import_react4.useState)(null);
@@ -2924,6 +2971,7 @@ function usePanel({
   const dirty = FIELD_KEYS.some((key) => drafts[key] !== currentFields[key]) || Object.keys(DEFAULT_FEATURES).some(
     (key) => drafts.features[key] !== (typeof (value.features || {})[key] === "boolean" ? value.features[key] : DEFAULT_FEATURES[key])
   );
+  const neverSynced = syncState !== null && syncState.hasBaseline !== null && syncState.lastSyncAt === null;
   dirtyRef.current = dirty;
   const setDraft = (field, val) => setDrafts((d) => Object.assign({}, d, { [field]: val }));
   const setFeature = (key, checked) => setDrafts(
@@ -3007,6 +3055,7 @@ function usePanel({
       }
       setResultDialog(null);
       setInstalls(null);
+      setOrphansRestored(null);
       setSettingsSkipped(null);
       setSyncGaps(null);
       setEnableSkipped(null);
@@ -3107,6 +3156,8 @@ function usePanel({
             return;
           }
           if (result.installs) setInstalls(result.installs);
+          if (typeof result.orphansRestored === "number" && result.orphansRestored > 0)
+            setOrphansRestored(result.orphansRestored);
           if (result.connections && result.connections.applied > 0)
             setConnectionsReport(result.connections);
           if (Array.isArray(result.settingsSkipped) && result.settingsSkipped.length > 0) {
@@ -3493,6 +3544,7 @@ function usePanel({
     fillEveryConflict,
     gitEnv,
     installs,
+    orphansRestored,
     interrupted,
     interruptedDismissed,
     joinCloud,
@@ -3500,6 +3552,7 @@ function usePanel({
     locked,
     migrating,
     needsBaseline,
+    neverSynced,
     openLogs,
     pick,
     preview,
@@ -3961,7 +4014,7 @@ function Toggle({ label, checked, disabled, onChange }) {
 
 // src/client/components/tabs/settings.js
 function SettingsTab({ panel }) {
-  const { credential, defaultPath, drafts, gitEnv, locked, openLogs, pick, recheckEnvironment, setDraft, setFeature, syncing, t } = panel;
+  const { credential, defaultPath, drafts, gitEnv, locked, neverSynced, openLogs, pick, recheckEnvironment, setDraft, setFeature, syncing, t } = panel;
   return h(
     "div",
     null,
@@ -4054,7 +4107,15 @@ function SettingsTab({ panel }) {
             )
           )
         ),
-        h("span", { style: hintText }, t("autoBackupHint"))
+        h("span", { style: hintText }, t("autoBackupHint")),
+        // 本机还没和仓库同步过任何一次时，定时备份不会运行（首次同步的方向必须
+        // 由人拍板一次）。这个状态不提示的话，用户看到的就是"定时备份开着却一直
+        // 没跑"，而错误日志里只有一轮接一轮的静默跳过。
+        neverSynced && drafts.autoBackupInterval !== 0 ? h(
+          "span",
+          { style: { ...hintText, color: "var(--warning, #b8860b)" }, role: "status" },
+          t("autoBackupBlockedHint")
+        ) : null
       ),
       h(
         "div",

@@ -507,10 +507,18 @@ export async function apply(ctx, config) {
             // 代价远大于晚一个周期。跳过要留痕，否则面板上看起来像"定时备份从不运行"。
             const gate = await runGate.run(async () => {
                 const outcome = await lazy.backup(undefined, { auto: true });
+                // 本机从未与仓库同步过（卸载重装、全新机器）时，orchestrator 会在
+                // auto 线上直接短路：首次同步的方向必须由人拍板，无人值守注定停在
+                // 分叉询问上。每轮都发生，所以只更新状态行、不写活动历史——按调试
+                // 间隔每 2 分钟记一条"失败"只会把时间线刷成错误墙；常驻提示
+                // 由设置页的说明承担。手动备份或恢复一次后 lastSyncAt 落下，提示随之消失。
+                if (outcome !== null && typeof outcome === 'object' && outcome.status === 'auto-blocked-until-first-sync') {
+                    lastAutoBackupError = '定时备份未运行：请先手动备份或恢复一次，建立与仓库的同步关系';
+                }
                 // 定时备份没法向人提问。历史分叉必须由人拍板，所以这一轮如实上报并跳过，
                 // 而不是猜一边去推——否则这台机器会安静地一次也备份不上去，而面板上
                 // 没有任何东西说明原因。这与定时恢复对 needs-choice 的处理是同一条规则。
-                if (outcome !== null && typeof outcome === 'object' && outcome.status === 'needs-divergence-choice') {
+                else if (outcome !== null && typeof outcome === 'object' && outcome.status === 'needs-divergence-choice') {
                     lastAutoBackupError = '定时备份已跳过：本机与仓库的历史无关，需手动选择处理方式';
                     // 跳过也要留痕：无人值守时用户唯一能看到的就是首页时间线，
                     // 否则"自动备份一直没发生"这件事在面板上完全不可见。
@@ -1316,6 +1324,11 @@ export async function apply(ctx, config) {
                         ...(conflictDetails === undefined ? {} : { conflictDetails }),
                         ...(divergence === undefined ? {} : { divergence }),
                         ...(installs === undefined ? {} : { installs }),
+                        // 这次恢复从 git 树补回的历史孤儿文件数（manifest 没列、但树里存在，
+                        // 典型是一整棵旧 skills/）。面板据此告诉用户"老技能又回来了"。
+                        ...(typeof outcome.orphansRestored === 'number'
+                            ? { orphansRestored: outcome.orphansRestored }
+                            : {}),
                         ...(settingsSkipped === undefined ? {} : { settingsSkipped }),
                         ...(syncGaps === undefined ? {} : { syncGaps }),
                         ...(enableSkipped === undefined ? {} : { enableSkipped }),

@@ -113,6 +113,22 @@ test('a preview is normalised into the shape the panel renders, and junk is drop
   })
 })
 
+test('sanitizePreview keeps the orphan files adopted from the git tree', () => {
+  const preview = sanitizePreview({
+    revision: 3,
+    writes: [],
+    installs: [],
+    conflicts: [],
+    orphans: ['skills/find-skills/SKILL.md', '', 42, null],
+  })
+  assert.deepEqual(preview.orphans, ['skills/find-skills/SKILL.md'])
+})
+
+test('sanitizePreview omits the orphan block when there are none', () => {
+  const preview = sanitizePreview({ revision: 1, writes: [], installs: [], conflicts: [] })
+  assert.equal('orphans' in preview, false)
+})
+
 test('a preview without a plan is undefined, so the panel shows no card at all', () => {
   // undefined means "this action was not a preview". An empty object would open
   // a confirmation card with nothing to confirm.

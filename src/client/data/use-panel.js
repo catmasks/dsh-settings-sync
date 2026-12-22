@@ -66,6 +66,8 @@ export function usePanel({
   // 上次恢复对包做了什么。不放进单行状态里：装了 3 个、失败 1 个、2 个待批准构建
   // 是一个列表而不是一句话，而且用户必须对失败的项采取行动。
   const [installs, setInstalls] = useState(null);
+  // 从 git 树补回的历史孤儿文件数（manifest 没列、树里却存在，典型是一整棵旧 skills/）。
+  const [orphansRestored, setOrphansRestored] = useState(null);
   // 备份里为「本机没有的插件」保存的设置。恢复本身是成功的，所以与失败分开报告。
   const [settingsSkipped, setSettingsSkipped] = useState(null);
   // 备份时因安全/身份策略被剥掉的设置键。它们永远不会搬到 B 机，
@@ -455,6 +457,15 @@ export function usePanel({
           : DEFAULT_FEATURES[key]),
     );
 
+  // 本机是否从未与仓库同步过（没有基线、也没有任何一次成功的备份/恢复）。
+  // 定时备份在此状态下不会运行（Host 的 auto 线会短路），设置页用它提示
+  // "为什么定时备份一直没跑"。读取失败时 lastSyncAt 为 null，不能当成"没同步过"：
+  // 否则一次读取抖动就会让设置页误报常驻警告，与 hasBaseline === null 的处理同理。
+  const neverSynced =
+    syncState !== null &&
+    syncState.hasBaseline !== null &&
+    syncState.lastSyncAt === null;
+
   // 让上面那个重置草稿的 effect 知道「用户手上有没保存的改动」。写在渲染期而不是
   // effect 里，是因为重置 effect 可能在同一个提交里先跑，读到旧值就等于没保护。
   dirtyRef.current = dirty;
@@ -590,6 +601,7 @@ export function usePanel({
       // 上一次的安装报告描述的是更早的恢复。让它在新的动作运行期间留在屏幕上，
       // 看起来会像是新动作的结果。
       setInstalls(null);
+      setOrphansRestored(null);
       setSettingsSkipped(null);
       setSyncGaps(null);
       setEnableSkipped(null);
@@ -715,6 +727,8 @@ export function usePanel({
             return;
           }
           if (result.installs) setInstalls(result.installs);
+          if (typeof result.orphansRestored === "number" && result.orphansRestored > 0)
+            setOrphansRestored(result.orphansRestored);
           if (result.connections && result.connections.applied > 0)
             setConnectionsReport(result.connections);
           if (
@@ -1286,6 +1300,7 @@ export function usePanel({
     fillEveryConflict,
     gitEnv,
     installs,
+    orphansRestored,
     interrupted,
     interruptedDismissed,
     joinCloud,
@@ -1293,6 +1308,7 @@ export function usePanel({
     locked,
     migrating,
     needsBaseline,
+    neverSynced,
     openLogs,
     pick,
     preview,

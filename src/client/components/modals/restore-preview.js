@@ -51,6 +51,37 @@ export function RestorePreviewModal({ plan, t, syncing, onConfirm, onCancel }) {
             { style: { ...hintText, margin: "0 0 12px" } },
             t("previewNoWrites"),
           ),
+      Array.isArray(plan.orphans) && plan.orphans.length > 0
+        ? h(
+            "div",
+            { style: { marginBottom: "12px" } },
+            h(
+              "div",
+              {
+                style: { ...hintText, margin: "0 0 6px", fontWeight: 600 },
+              },
+              t("previewOrphans") +
+                t("labelSep") +
+                String(plan.orphans.length),
+            ),
+            h(
+              "p",
+              { style: { ...hintText, margin: "0 0 6px" } },
+              t("previewOrphansHint"),
+            ),
+            h(
+              "div",
+              { style: conflictList },
+              plan.orphans.map((path) =>
+                h(
+                  "div",
+                  { key: "orphan:" + path, style: conflictRow },
+                  h("code", { style: conflictPath, title: path }, path),
+                ),
+              ),
+            ),
+          )
+        : null,
       plan.installs.length > 0
         ? h(
             "div",

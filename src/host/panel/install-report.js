@@ -177,11 +177,17 @@ export function sanitizePreview(raw) {
         }
         : undefined;
     const conflictDetails = sanitizeConflictDetails(raw.conflictDetails);
+    // 从 git 树补登记、不在 manifest 里的历史孤儿文件（典型是一整棵旧 skills/）。
+    // 它们也列在 writes 里，这里单独保留一份供面板标注"从仓库补回"。
+    const orphans = Array.isArray(raw.orphans)
+        ? raw.orphans.filter((path) => typeof path === 'string' && path !== '')
+        : [];
     return {
         revision: typeof raw.revision === 'number' ? raw.revision : 0,
         writes,
         installs,
         conflicts,
+        ...(orphans.length > 0 ? { orphans } : {}),
         ...(conflictDetails === undefined ? {} : { conflictDetails }),
         ...(connections === undefined ? {} : { connections }),
     };

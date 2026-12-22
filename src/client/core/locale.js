@@ -24,6 +24,8 @@ export const messages = {
     autoRestore: "定时恢复",
     autoRestoreHint: "按所选间隔用仓库备份更新本机，两项定时任务可同时关闭。",
     autoBackupOff: "关闭",
+    autoBackupBlockedHint:
+      "本机尚未与仓库同步过：定时备份暂不生效，请先手动「立即备份」或「恢复」一次（首次需选择本机覆盖或仓库覆盖），之后自动启用。",
     autoBackup2m: "每 2 分钟（调试）",
     autoBackup1h: "每 1 小时",
     autoBackup3h: "每 3 小时",
@@ -232,11 +234,14 @@ export const messages = {
     previewTitle: "恢复前的确认",
     previewHint: "以下是用仓库备份更新本机时的变更，确认前不写入任何内容。",
     previewWrites: "将写入的设置",
+    previewOrphans: "从仓库补回的历史文件",
+    previewOrphansHint: "这些文件在备份清单里没有登记，但存在于仓库中，恢复时会补回本机。",
     previewInstalls: "将安装的插件",
     previewNoWrites: "仓库备份与本机一致，无需写入。",
     previewConnections: "将恢复的 MCP 连接",
     connectionsApplied: "已接入 {n} 条 MCP 连接",
     connectionsSkipped: "（另有 {n} 条无法写入）",
+    orphansRestored: "从仓库补回 {n} 个历史文件（备份清单里没有登记）",
     previewConnectionsWithheldHint:
       "以下连接的凭据不随仓库传输，恢复后需在本机重新填写：",
     previewHasConflicts: "以下设置与仓库冲突，恢复将停在冲突处，随后逐项确认。",
@@ -398,6 +403,8 @@ export const messages = {
     autoRestoreHint:
       "Update this machine from the repository backup at the selected interval. Both schedules may be off.",
     autoBackupOff: "Off",
+    autoBackupBlockedHint:
+      "This machine has never synced with the repository: scheduled backup stays inactive until you run \"Back up now\" or \"Restore\" once (the first run asks whether local or repository wins), then it starts automatically.",
     autoBackup2m: "Every 2 minutes (debug)",
     autoBackup1h: "Every hour",
     autoBackup3h: "Every 3 hours",
@@ -643,11 +650,14 @@ export const messages = {
     previewHint:
       "Changes made by updating from the repository. Nothing is written before you confirm.",
     previewWrites: "Settings to write",
+    previewOrphans: "Historical files restored from the repository",
+    previewOrphansHint: "These files exist in the repository but are missing from the backup manifest; they will be restored.",
     previewInstalls: "Plugins that will be installed",
     previewNoWrites: "The repository matches this machine; nothing to write.",
     previewConnections: "MCP connections that will be restored",
     connectionsApplied: "Connected {n} MCP connections",
     connectionsSkipped: " ({n} could not be written)",
+    orphansRestored: "Restored {n} historical file(s) from the repository (not listed in the backup manifest)",
     previewConnectionsWithheldHint:
       "Credentials for these connections do not travel through the repository and must be re-entered here:",
     previewHasConflicts:

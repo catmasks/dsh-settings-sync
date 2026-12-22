@@ -357,11 +357,27 @@ export function createDataCollectors({ fs, homeDir, settings = undefined, patchP
             return undefined;
         }
     }
-    async function readUiNamespaces() {
-        if (settings === undefined || typeof settings.describeAll !== 'function')
+    /**
+     * 读取全部 settings namespace 的描述。
+     *
+     * DSH 0.2.x 暴露 `describeAll()`；0.3.0 起这个方法被移除，改为 `describe(options)`
+     * 一次返回所有条目（两者都返回 `[{ ns, value, revision, ... }]`）。engines.dsh 仍
+     * 覆盖两个大版本，所以这里按可用性择一，绝不假设只有一个 API 存在。
+     */
+    async function describeAllNamespaces() {
+        if (settings === undefined)
             return undefined;
+        if (typeof settings.describeAll === 'function')
+            return settings.describeAll({ redactSecrets: true });
+        if (typeof settings.describe === 'function')
+            return settings.describe({ redactSecrets: true });
+        return undefined;
+    }
+    async function readUiNamespaces() {
         try {
-            const all = await settings.describeAll({ redactSecrets: true });
+            const all = await describeAllNamespaces();
+            if (all === undefined)
+                return undefined;
             const namespaces = {};
             for (const row of all ?? []) {
                 const ns = String(row?.ns ?? '');

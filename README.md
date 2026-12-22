@@ -284,6 +284,7 @@ Plugin-private configuration is not part of the settings override rows, so it ca
 ### 🕒 Scheduled sync and conflict policy
 
 - **Scheduled backup / scheduled restore**: two independent schedules, each set to off, 2 minutes (debug), or 1 / 3 / 6 / 12 / 24 hours.
+- **Scheduled backup stays inactive before the first sync**: on a fresh install (or after uninstall/reinstall), the machine has never established a sync relationship with the repository, and the direction of the first backup (local or repository wins) must be decided by a person once. Until then every scheduled round is skipped with a reason on the status line; run "Back up now" or "Restore" manually once and scheduled backup starts automatically. The settings tab shows a persistent hint while this state lasts.
 - **Conflict policy** (scheduled restore only): `local` = local-first (the default — conflicting items keep the local side, everything else restores normally); `prompt` = ask in a dialog (skip this round when there are conflicts and leave them for the panel).
 - Manual restores **always** confirm item by item and are unaffected by this policy.
 - The two schedules never overlap: when one is busy the current round is skipped, so nothing writes the baseline or pushes a commit at the same time.
