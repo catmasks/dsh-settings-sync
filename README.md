@@ -88,9 +88,9 @@ Local snapshots need no repository and no network: generate one whenever you lik
 
 ## 📸 Screenshots
 
-|                               Home                               |                                      Remote                                       |                         Snapshots                          |
-| :--------------------------------------------------------------: | :-------------------------------------------------------------------------------: | :--------------------------------------------------------: |
-| ![Home: recent backup and restore activity](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/home.png) | ![Remote: back up now, restore now and repository history](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/remote.png) | ![Snapshots: local snapshot list](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/snapshot.png) |
+|                                                           Home                                                           |                                                                  Remote                                                                   |                                                     Snapshots                                                      |
+| :----------------------------------------------------------------------------------------------------------------------: | :---------------------------------------------------------------------------------------------------------------------------------------: | :----------------------------------------------------------------------------------------------------------------: |
+| ![Home: recent backup and restore activity](https://github.com/catmasks/dsh-settings-sync/blob/main/src/assets/home.png) | ![Remote: back up now, restore now and repository history](https://github.com/catmasks/dsh-settings-sync/blob/main/src/assets/remote.png) | ![Snapshots: local snapshot list](https://github.com/catmasks/dsh-settings-sync/blob/main/src/assets/snapshot.png) |
 
 ---
 
