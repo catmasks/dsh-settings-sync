@@ -46,9 +46,11 @@
   ],
   "scripts": {
     "prepack": "npm run check",
+    "prepublishOnly": "npm test",
     "check": "node build.mjs && node --check src/host/index.js && node --check client.js",
     "test": "node --test"
   },
+  "author": "catmasks",
   "license": "MIT",
   "engines": {
     "node": ">=22.12.0",

@@ -3,10 +3,10 @@
   <a href="https://github.com/catmasks/dsh-settings-sync/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/catmasks/dsh-settings-sync" /></a>
   <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
   <a href="https://www.npmjs.com/package/@deepseek-ai/dsh?activeTab=versions"><img alt="支持的 DSH 版本：0.2.2-rc.1+" src="https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-4d6bfe" /></a>
-  <a href="#安装"><img alt="npm 尚未发布" src="https://img.shields.io/badge/npm-未发布-lightgrey" /></a>
+  <a href="https://www.npmjs.com/package/dsh-settings-sync"><img alt="npm 版本" src="https://img.shields.io/npm/v/dsh-settings-sync" /></a>
 </div>
 <div align="center">
-  🌏 <a href="./README.zh-CN.md"><b>简体中文</b></a> · <a href="./README.md">English</a>
+  🌏 <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/README.zh-CN.md"><b>简体中文</b></a> · <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/README.md">English</a>
 </div>
 
 设置同步是一个 DeepSeek Harness 插件：通过你自己的私有 git 仓库，备份与恢复当前 profile 的插件设置、插件启用状态与插件包集合。在另一台机器上点「恢复」，缺失的插件会自动安装——新 profile 回来的是能用的插件 + 设置，而不只是一份写着包名的清单。
@@ -27,7 +27,7 @@
 > 本插件自身的配置（仓库地址、工作区路径、分支、定时）刻意不进同步载荷，否则 A 机的路径会被恢复到 B 机。
 
 ```sh
-dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync
+dsh plugin --profile <profile> add dsh-settings-sync
 ```
 
 插件不读取、也不保存任何凭据：认证完全交给本机配置的 git credential helper。
@@ -90,7 +90,7 @@ DSH 里装着你的插件、设置、MCP 服务器、技能……换一台电脑
 
 |                        首页                        |                             远端                             |                      快照                      |
 | :------------------------------------------------: | :----------------------------------------------------------: | :--------------------------------------------: |
-| ![首页：最近的备份与恢复活动](src/assets/home.png) | ![远端：立即备份、立即恢复与仓库历史](src/assets/remote.png) | ![快照：本地快照列表](src/assets/snapshot.png) |
+| ![首页：最近的备份与恢复活动](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/home.png) | ![远端：立即备份、立即恢复与仓库历史](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/remote.png) | ![快照：本地快照列表](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/snapshot.png) |
 
 ---
 
@@ -150,30 +150,46 @@ DSH 里装着你的插件、设置、MCP 服务器、技能……换一台电脑
 
 ## 🛠️ 安装
 
-插件**尚未发布到 npm**，目前只有公开的 GitHub 仓库，因此安装走 git。仓库里已经带着构建产物 `client.js`，装完即可用，不需要在本机再构建一次。
+本插件是已发布到 npm 的 DSH Cordis 组合包（bundle），包里带着构建产物 `client.js`，装完即可用，不需要在本机再构建一次。
 
-### 从 GitHub 安装（推荐）
+### 从 npm 安装（推荐）
 
 在 **插件** 页点 **添加插件**，输入下面这一行并确认来源即可：
+
+```text
+dsh-settings-sync
+```
+
+**添加插件**接受的正是 README 里 `dsh plugin add` 后面那一段，所以同样的包名也能走命令行：
+
+```sh
+dsh plugin --profile <profile> add dsh-settings-sync
+```
+
+装完后在 **插件** 页确认组合包 `dsh-settings-sync` 已启用（命令行 `add` 会自动把它加入 profile 的组合包列表），**设置** 里就会出现「设置同步」入口。
+
+### 锁定版本（可选）
+
+```sh
+dsh plugin --profile <profile> add dsh-settings-sync@0.1.0
+```
+
+### 从 GitHub 安装（备选）
+
+需要开发版或尚未发布的提交时，也可以直接从仓库安装：
 
 ```text
 github:catmasks/dsh-settings-sync
 ```
 
-**添加插件**接受的正是 README 里 `dsh plugin add` 后面那一段，所以同样的地址也能走命令行：
-
 ```sh
 dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync
 ```
 
-装完后在 **插件** 页确认组合包 `dsh-settings-sync` 已启用（命令行 `add` 会自动把它加入 profile 的组合包列表），**设置** 里就会出现「设置同步」入口。
-
-### 锁定提交（可选）
-
 git 安装跟踪的是分支，仓库之后的推送会改变你实际运行的代码。想固定住，就带上提交 SHA：
 
 ```sh
-dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#a3f94dbbe7d1600421d0a0e28fd871b40b310b69
+dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#<commit-sha>
 ```
 
 ### 从本地目录安装（开发用）
@@ -181,7 +197,7 @@ dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#a3f94dbbe7d
 改代码时直接链一份本地 checkout，改完重新构建 `client.js` 再刷新页面：
 
 ```sh
-dsh plugin --profile <profile> add /path/to/dsh-back-sync
+dsh plugin --profile <profile> add /path/to/dsh-settings-sync
 ```
 
 ### 为什么 git 安装不用额外授权
@@ -192,11 +208,11 @@ DSH 文档提醒过这道坎：git 安装拉的是**源码而不是构建产物*
 
 ### 环境要求
 
-| 要求 | 说明                                                                    |
-| ---- | ----------------------------------------------------------------------- |
-| DSH  | `>=0.2.2-rc.1 <0.3.0-0`（`0.2.2-alpha.2` / `rc.1` / `rc.5` 标记为兼容） |
-| Node | `>=22.12.0`，由 DSH 自带运行时满足                                      |
-| Git  | 安装不强制，但同步功能需要它在本机 `PATH` 中                            |
+| 要求 | 说明                                                                                             |
+| ---- | ------------------------------------------------------------------------------------------------ |
+| DSH  | `>=0.2.2-rc.1 <0.4.0-0`（`0.2.2-alpha.2` / `rc.1` / `rc.5` / `0.3.0-rc.1` 标记为兼容） |
+| Node | `>=22.12.0`，由 DSH 自带运行时满足                                                              |
+| Git  | 安装不强制，但同步功能需要它在本机 `PATH` 中                                                    |
 
 ### 卸载
 
@@ -207,8 +223,6 @@ dsh plugin --profile <profile> remove dsh-settings-sync
 ```
 
 卸载只移除插件本身。工作区目录（默认 `~/.dsh-settings-sync`，里面有你的快照与错误日志）会留在磁盘上，不需要时自行删除。
-
-> 📦 发布到 npm 之后，`dsh plugin --profile <profile> add dsh-settings-sync` 即可安装，本文档届时同步更新。
 
 ---
 

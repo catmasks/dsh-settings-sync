@@ -3,10 +3,10 @@
   <a href="https://github.com/catmasks/dsh-settings-sync/stargazers"><img alt="GitHub stars" src="https://img.shields.io/github/stars/catmasks/dsh-settings-sync" /></a>
   <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/License-MIT-yellow.svg" /></a>
   <a href="https://www.npmjs.com/package/@deepseek-ai/dsh?activeTab=versions"><img alt="Supported DSH version: 0.2.2-rc.1+" src="https://img.shields.io/badge/DSH-0.2.2--rc.1%2B-4d6bfe" /></a>
-  <a href="#installation"><img alt="Not published on npm" src="https://img.shields.io/badge/npm-not%20published-lightgrey" /></a>
+  <a href="https://www.npmjs.com/package/dsh-settings-sync"><img alt="npm version" src="https://img.shields.io/npm/v/dsh-settings-sync" /></a>
 </div>
 <div align="center">
-  🌏 <a href="./README.zh-CN.md">简体中文</a> · <a href="./README.md"><b>English</b></a>
+  🌏 <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/README.zh-CN.md">简体中文</a> · <a href="https://github.com/catmasks/dsh-settings-sync/blob/main/README.md"><b>English</b></a>
 </div>
 
 Settings Sync is a DeepSeek Harness plugin: back up and restore your profile's plugin settings, plugin enabled state and plugin package set through your own private git repository. On another machine, a restore installs the plugins you are missing — a fresh profile comes back with working plugins and settings, not just a list of package names.
@@ -27,7 +27,7 @@ What it syncs:
 > the plugin's own configuration (repository, workspace path, branch, schedules) is deliberately excluded from the payload — otherwise machine A's paths would be restored onto machine B.
 
 ```sh
-dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync
+dsh plugin --profile <profile> add dsh-settings-sync
 ```
 
 The plugin never reads or stores credentials: authentication is left entirely to the git credential helper configured on your machine.
@@ -90,7 +90,7 @@ Local snapshots need no repository and no network: generate one whenever you lik
 
 |                               Home                               |                                      Remote                                       |                         Snapshots                          |
 | :--------------------------------------------------------------: | :-------------------------------------------------------------------------------: | :--------------------------------------------------------: |
-| ![Home: recent backup and restore activity](src/assets/home.png) | ![Remote: back up now, restore now and repository history](src/assets/remote.png) | ![Snapshots: local snapshot list](src/assets/snapshot.png) |
+| ![Home: recent backup and restore activity](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/home.png) | ![Remote: back up now, restore now and repository history](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/remote.png) | ![Snapshots: local snapshot list](https://raw.githubusercontent.com/catmasks/dsh-settings-sync/main/src/assets/snapshot.png) |
 
 ---
 
@@ -150,30 +150,46 @@ Stripped keys are recorded in `settings/excluded.json`, so "a token was skipped"
 
 ## 🛠️ Installation
 
-The plugin is **not published to npm yet** — only the public GitHub repository exists, so installation goes through git. The repository ships the built `client.js`, so it works right after install with no local build step.
+The plugin is a DSH Cordis bundle published on npm. It ships the built `client.js`, so it works right after install with no local build step.
 
-### Install from GitHub (recommended)
+### Install from npm (recommended)
 
-In the **Plugins** page, choose **Add plugin**, enter the line below and confirm the source:
+In the **Plugins** page, choose **Add plugin**, enter the package name below and confirm the source:
+
+```text
+dsh-settings-sync
+```
+
+**Add plugin** accepts exactly what follows `dsh plugin add` in a README, so the same name works from the command line:
+
+```sh
+dsh plugin --profile <profile> add dsh-settings-sync
+```
+
+After installing, confirm the `dsh-settings-sync` bundle is enabled on the **Plugins** page (the `add` command appends it to the profile's bundle list automatically); a "Settings Sync" entry then appears under **Settings**.
+
+### Pin a version (optional)
+
+```sh
+dsh plugin --profile <profile> add dsh-settings-sync@0.1.0
+```
+
+### Install from GitHub (alternative)
+
+For development builds or an unreleased commit, install from the repository instead:
 
 ```text
 github:catmasks/dsh-settings-sync
 ```
 
-**Add plugin** accepts exactly what follows `dsh plugin add` in a README, so the same address works from the command line:
-
 ```sh
 dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync
 ```
 
-After installing, confirm the `dsh-settings-sync` bundle is enabled on the **Plugins** page (the `add` command appends it to the profile's bundle list automatically); a "Settings Sync" entry then appears under **Settings**.
-
-### Pin a commit (optional)
-
-A git install tracks the branch, so later pushes to the repository change the code you actually run. To pin it, include the commit SHA:
+A git install tracks the branch, so later pushes to the repository change the code you actually run. To pin a commit, append its SHA:
 
 ```sh
-dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#a3f94dbbe7d1600421d0a0e28fd871b40b310b69
+dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#<commit-sha>
 ```
 
 ### Install from a local directory (development)
@@ -181,7 +197,7 @@ dsh plugin --profile <profile> add github:catmasks/dsh-settings-sync#a3f94dbbe7d
 While changing code, link a local checkout, then rebuild `client.js` and refresh the page:
 
 ```sh
-dsh plugin --profile <profile> add /path/to/dsh-back-sync
+dsh plugin --profile <profile> add /path/to/dsh-settings-sync
 ```
 
 ### Why a git install needs no build approval
@@ -192,11 +208,11 @@ This plugin has no `prepare` script: the Host code in `src/host/` is plain ESM a
 
 ### Requirements
 
-| Requirement | Detail                                                                            |
-| ----------- | --------------------------------------------------------------------------------- |
-| DSH         | `>=0.2.2-rc.1 <0.3.0-0` (`0.2.2-alpha.2` / `rc.1` / `rc.5` are marked compatible) |
-| Node        | `>=22.12.0`, satisfied by DSH's bundled runtime                                   |
-| Git         | Not needed to install, but the sync features need it on your `PATH`               |
+| Requirement | Detail                                                                                           |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| DSH         | `>=0.2.2-rc.1 <0.4.0-0` (`0.2.2-alpha.2` / `rc.1` / `rc.5` / `0.3.0-rc.1` are marked compatible) |
+| Node        | `>=22.12.0`, satisfied by DSH's bundled runtime                                                  |
+| Git         | Not needed to install, but the sync features need it on your `PATH`                              |
 
 ### Uninstall
 
@@ -207,8 +223,6 @@ dsh plugin --profile <profile> remove dsh-settings-sync
 ```
 
 Uninstalling removes only the plugin. The workspace directory (default `~/.dsh-settings-sync`, holding your snapshots and error log) stays on disk; delete it yourself if you no longer want it.
-
-> 📦 Once it is published to npm, `dsh plugin --profile <profile> add dsh-settings-sync` will install it, and this documentation will be updated.
 
 ---
 
