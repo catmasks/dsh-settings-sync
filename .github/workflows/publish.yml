@@ -1,75 +1,88 @@
 # 工作流的名称，会显示在 GitHub Actions 页面的左侧列表中
 name: "发布 dsh-settings-sync 到 npm"
 
-# 触发条件：定义什么时候运行这个工作流
+# 触发条件：只有 main 分支的 package.json 发生变化时才运行
 on:
   push:
     branches:
-      - main # 只有推送到 main 分支时才触发（如果默认分支是 master，请改为 master）
+      - main # 如果你的默认分支是 master，改成 master
     paths:
-      - "package.json" # 只有 package.json 文件发生变更时才触发，避免改代码未改版本号时误发布
+      - "package.json" # 只有 package.json 变更时才触发，避免改代码未改版本号时误发布
 
-# 工作流中的任务定义
 jobs:
   publish:
-    # 运行环境：使用 GitHub 提供的最新 Ubuntu 虚拟机
+    # 运行环境
     runs-on: ubuntu-latest
 
-    # 权限配置：控制 GITHUB_TOKEN 和 OIDC 的权限
+    # 权限配置
     permissions:
-      contents: read # 允许读取仓库代码
-      id-token: write # 关键：允许申请 OIDC 身份令牌，npm Trusted Publishing 必需
+      contents: write # 关键：允许创建并推送 Git Tag、创建 GitHub Release
+      id-token: write # 关键：允许申请 OIDC 令牌，npm Trusted Publishing 必需
 
-    # 任务包含的步骤，按顺序执行
     steps:
-      # 步骤 1：把仓库代码拉取到运行环境中
+      # 步骤 1：拉取仓库代码
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0 # 拉取完整历史，确保 Release Notes 和 Tag 信息完整
 
-      # 步骤 2：安装 pnpm
-      # 注意：必须在 setup-node 之前执行，因为下一步 setup-node 的 cache: 'pnpm' 依赖 pnpm 已安装
+      # 步骤 2：安装 pnpm（必须在 setup-node 之前）
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
-          version: 10 # 改成你本地 pnpm 主版本（如 9、10）；若 package.json 中有 packageManager 字段，可删除本行自动识别
+          version: 10 # 与你本地 pnpm 主版本一致；如果 package.json 有 packageManager 字段，可删除本行
 
-      # 步骤 3：安装指定版本的 Node.js，配置 npm 仓库地址，并启用 pnpm 缓存
+      # 步骤 3：安装 Node.js 并启用 pnpm 缓存
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "22.12.0" # 匹配 package.json 中 engines.node >=22.12.0 的要求
-          registry-url: "https://registry.npmjs.org" # 指定默认发布到 npm 官方源
-          cache: "pnpm" # 缓存 pnpm 依赖，加快后续安装
+          node-version: "24" # 使用 Node 24，自带 npm 11+，支持 OIDC Trusted Publishing
+          cache: "pnpm"
+          # 注意：不要设置 registry-url，避免生成带 NODE_AUTH_TOKEN 的 .npmrc 干扰 OIDC 发布
 
-      # 步骤 4：安装项目依赖
+      # 步骤 4：安装依赖
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-        # 说明：--frozen-lockfile 要求仓库中存在 pnpm-lock.yaml 且与 package.json 同步；
-        # 如果没有 pnpm-lock.yaml，请把本行改为 pnpm install，并把生成的 lockfile 提交到仓库
+        # 如果仓库没有 pnpm-lock.yaml，改成 pnpm install，并把生成的 lockfile 提交进仓库
 
-      # 步骤 5：检查版本号是否变化，变化才执行发布
+      # 步骤 5：对比版本号，变化才发布到 npm，并输出结果供后续步骤使用
       - name: Check version and publish
+        id: publish
         run: |
-          # 读取本地 package.json 中的 version 字段
+          # 读取本地 package.json 的 version
           LOCAL_VERSION=$(node -p "require('./package.json').version")
 
-          # 查询 npm 上已经发布的最新版本号
-          # 如果包从未发布过，npm view 会报错，这里用 || echo "none" 兜底
+          # 查询 npm 上已发布的最新版本；如果包从未发布过，返回 none
           PUBLISHED_VERSION=$(npm view dsh-settings-sync version 2>/dev/null || echo "none")
 
-          # 输出两个版本号，方便在 Actions 日志中排查问题
           echo "本地版本: $LOCAL_VERSION"
           echo "npm 已发布版本: $PUBLISHED_VERSION"
 
-          # 如果本地版本和已发布版本相同，说明不需要发布，直接正常退出
+          # 版本相同则跳过发布
           if [ "$LOCAL_VERSION" = "$PUBLISHED_VERSION" ]; then
             echo "版本号未变化，跳过发布。"
+            echo "published=false" >> "$GITHUB_OUTPUT"
             exit 0
           fi
 
-          # 版本号不同，执行发布
-          # 说明：依赖已经由 pnpm 安装，这里仍使用 npm publish 执行发布：
-          # 1. 对 OIDC Trusted Publishing + --provenance 支持最稳定
-          # 2. 避免 pnpm publish 的 Git 工作区干净检查（prepack 可能改动文件）
-          # 发布过程中会自动触发 package.json 中的 prepack 和 prepublishOnly 脚本
+          # 版本不同，发布到 npm
+          # OIDC 认证 + --provenance 生成来源证明
+          # 会自动触发 package.json 中的 prepack 和 prepublishOnly 脚本
           npm publish --provenance
+
+          # 输出发布成功标记和版本号，供下一步创建 Release 使用
+          echo "published=true" >> "$GITHUB_OUTPUT"
+          echo "version=$LOCAL_VERSION" >> "$GITHUB_OUTPUT"
+
+      # 步骤 6：发布成功后，自动创建 Git Tag 和 GitHub Release
+      - name: Create GitHub Release and Tag
+        if: steps.publish.outputs.published == 'true'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.publish.outputs.version }} # 例如 v0.1.2
+          name: v${{ steps.publish.outputs.version }} # Release 标题
+          generate_release_notes: true # 自动根据提交记录生成更新说明
+          draft: false # 直接正式发布，不存为草稿
+          prerelease: ${{ contains(steps.publish.outputs.version, '-') }} # 版本号带 -rc/-beta 时自动标记为预发布
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
