@@ -4645,7 +4645,7 @@ function apply(ctx) {
     () => ctx.locale.register(NS, messages),
     "settings-sync: locale"
   );
-  const readers = createReaders(ctx, createPanelApi(ctx.fetch));
+  const readers = createReaders(ctx, createPanelApi());
   return ctx.slots.inject("settings.section", () => {
     const disposeSection = ctx.slots.register(
       {

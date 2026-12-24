@@ -15,6 +15,9 @@ import { messages } from "../src/client/core/locale.js";
 
 const root = dirname(dirname(fileURLToPath(import.meta.url)));
 
+// 每个 fakeCtx 都把自己的同源 fetch 假实现登记在这里，供 sandbox 的全局 fetch 调用。
+let currentFetch = null;
+
 /** 极简 React：createElement 返回普通对象，hooks 用调用序号取值。 */
 function fakeReact() {
   const slots = [];
@@ -102,6 +105,11 @@ function loadClient() {
       __ModuleLoader__: {
         load: (registration) => registrations.push(registration),
       },
+    },
+    // 浏览器里 fetch 是全局函数；客户端插件的 ctx 并不提供 fetch 服务。
+    fetch: (...args) => {
+      if (typeof currentFetch !== "function") throw new Error("test fetch is not installed");
+      return currentFetch(...args);
     },
   };
   const context = vm.createContext(sandbox);
@@ -248,7 +256,7 @@ function fakeCtx(options = {}) {
                   }),
   };
   // 同源 HTTP 通道的假实现：GET state 返回面板存储快照，POST 记入账本。
-  const fetch = async (url, init = {}) => {
+  let fetch = async (url, init = {}) => {
     const path = String(url);
     if (path.endsWith("/state")) {
       return { ok: true, json: async () => ({ ok: true, value: panelState }) };
@@ -258,10 +266,14 @@ function fakeCtx(options = {}) {
     else triggers.push(payload);
     return { ok: true, json: async () => ({ ok: true }) };
   };
-  const ctx = {
+  currentFetch = fetch;
+  const setFetch = (impl) => {
+    fetch = impl;
+    currentFetch = impl;
+  };
+  const services = {
     effect: (fn) => fn(),
     locale,
-    fetch,
     configForms: {
       get: () => form,
     },
@@ -279,7 +291,28 @@ function fakeCtx(options = {}) {
       },
     },
   };
-  return { ctx, registered, setCalls, postCalls, triggers, panelState, panelStateMutator: (fn) => { fn(panelState); } };
+  // 与真实客户端一致：只有 inject 声明过的服务可读，未声明的属性（例如以前误用的
+  // ctx.fetch）会直接抛错，而不是悄悄返回 undefined。
+  const ctx = new Proxy(services, {
+    get(target, prop) {
+      if (typeof prop === "string" && !(prop in target)) {
+        throw new Error(`service "${prop}" is not declared by the plugin`);
+      }
+      return Reflect.get(target, prop);
+    },
+    set() {
+      throw new Error("dynamic ctx is read-only");
+    },
+  });
+  return {
+    ctx,
+    registered,
+    setCalls,
+    postCalls,
+    triggers,
+    panelState,
+    setFetch,
+  };
 }
 
 test("client.js registers a settings section and exposes the expected inject list", () => {
@@ -841,10 +874,10 @@ test("a failed activity row is marked as failed and carries the error text", asy
 
 test("an unreadable host payload degrades to null instead of throwing", async () => {
   const { exports, reset } = loadClient();
-  const { ctx, registered } = fakeCtx();
-  ctx.fetch = async () => {
+  const { ctx, registered, setFetch } = fakeCtx();
+  setFetch(async () => {
     throw new Error("boom");
-  };
+  });
   reset();
   exports.apply(ctx);
   const injected = registered[0].meta.inject();

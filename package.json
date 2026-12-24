@@ -1,6 +1,6 @@
 {
   "name": "dsh-settings-sync",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Back up and restore DSH settings, enabled state, plugins, MCP servers, skills, prompts, presets and AGENTS.md via a private git repo; restore reinstalls missing plugins on new machines. 设置同步",
   "icon": "icon.svg",
   "keywords": [

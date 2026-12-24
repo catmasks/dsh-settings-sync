@@ -64,8 +64,9 @@ export function apply(ctx) {
   );
 
   // 运行时通道的读取与归一化都在 createReaders 里，这里把 HTTP 通道和 ctx 上的
-  // 服务一起注入给面板组件。
-  const readers = createReaders(ctx, createPanelApi(ctx.fetch));
+  // 服务一起注入给面板组件。同源 HTTP 走浏览器全局的 fetch——客户端插件的 ctx 只暴露
+  // inject 里声明的服务，读 ctx.fetch 会直接被动态上下文守卫拒绝，整个设置页都不会注册。
+  const readers = createReaders(ctx, createPanelApi());
 
   return ctx.slots.inject("settings.section", () => {
     const disposeSection = ctx.slots.register(
