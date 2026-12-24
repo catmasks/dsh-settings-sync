@@ -1,23 +1,30 @@
 # 工作流的名称，会显示在 GitHub Actions 页面的左侧列表中
 name: "发布 dsh-settings-sync 到 npm"
 
-# 触发条件：只有 main 分支的 package.json 发生变化时才运行
+# 触发条件
 on:
   push:
     branches:
       - main # 如果你的默认分支是 master，改成 master
     paths:
-      - "package.json" # 只有 package.json 变更时才触发，避免改代码未改版本号时误发布
+      - "package.json" # package.json 变更时触发
+      - ".github/workflows/publish.yml" # 本次修改工作流也触发一次，方便补发 0.1.2
+  workflow_dispatch: # 支持在 Actions 页面手动点击 Run workflow
 
 jobs:
   publish:
-    # 运行环境
-    runs-on: ubuntu-latest
+    # 用 Windows runner，匹配测试里的 Windows 路径假设
+    runs-on: windows-latest
 
     # 权限配置
     permissions:
-      contents: write # 关键：允许创建并推送 Git Tag、创建 GitHub Release
-      id-token: write # 关键：允许申请 OIDC 令牌，npm Trusted Publishing 必需
+      contents: write # 允许创建并推送 Git Tag、创建 GitHub Release
+      id-token: write # 允许申请 OIDC 令牌，npm Trusted Publishing 必需
+
+    # Windows runner 默认 shell 是 pwsh，这里统一改成 bash
+    defaults:
+      run:
+        shell: bash
 
     steps:
       # 步骤 1：拉取仓库代码
@@ -36,16 +43,16 @@ jobs:
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
-          node-version: "24" # 使用 Node 24，自带 npm 11+，支持 OIDC Trusted Publishing
+          node-version: "24" # 自带 npm 11+，支持 OIDC Trusted Publishing
           cache: "pnpm"
-          # 注意：不要设置 registry-url，避免生成带 NODE_AUTH_TOKEN 的 .npmrc 干扰 OIDC 发布
+          # 不要设置 registry-url，避免生成带 NODE_AUTH_TOKEN 的 .npmrc 干扰 OIDC 发布
 
       # 步骤 4：安装依赖
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
         # 如果仓库没有 pnpm-lock.yaml，改成 pnpm install，并把生成的 lockfile 提交进仓库
 
-      # 步骤 5：对比版本号，变化才发布到 npm，并输出结果供后续步骤使用
+      # 步骤 5：对比版本号，变化才发布到 npm
       - name: Check version and publish
         id: publish
         run: |
@@ -66,7 +73,6 @@ jobs:
           fi
 
           # 版本不同，发布到 npm
-          # OIDC 认证 + --provenance 生成来源证明
           # 会自动触发 package.json 中的 prepack 和 prepublishOnly 脚本
           npm publish --provenance
 
