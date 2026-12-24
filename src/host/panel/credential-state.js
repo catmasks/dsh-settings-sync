@@ -1,9 +1,9 @@
 /**
  * Host（探测 git）与面板（渲染）共用的凭据助手状态。
  *
- * 探测结果通过 volatile 的 `credentialState` 配置字段发布，因为自定义的
- * Host→Client 事件转发不出去（`ctx.remote.$on` 有固定白名单）——和 `syncResult`
- * 用的是同一条通道。这里存的只是助手的**名字**，绝不是凭据。
+ * 探测结果由 Host 写进插件私有存储域的 `credentialState` 通道，面板经同源
+ * HTTP 状态接口读回——和 `syncResult` 走的是同一条通道，不占配置文件。
+ * 这里存的只是助手的**名字**，绝不是凭据。
  */
 
 /**

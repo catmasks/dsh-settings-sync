@@ -46,6 +46,7 @@ var { useState, useEffect, useCallback, useRef } = import_react.default;
 
 // src/client/core/constants.js
 var NS = "settings.settingsSync";
+var PANEL_API_PREFIX = "/api/settings-sync";
 var MIGRATION_TIMEOUT_MS = 3e4;
 var MIGRATION_SETTLE_MS = 1200;
 var STALL_AFTER_MS = 45e3;
@@ -95,6 +96,67 @@ var FEATURE_LIST = [
   ["ui", "featureUi", "featureUiHint"],
   ["pluginData", "featurePluginData", "featurePluginDataHint"]
 ];
+
+// src/client/core/api.js
+var STATE_CACHE_MS = 400;
+function createPanelApi(fetchImpl) {
+  const request = async (path, options) => {
+    const doFetch = typeof fetchImpl === "function" ? fetchImpl : globalThis.fetch;
+    if (typeof doFetch !== "function") throw new Error("fetch is unavailable");
+    return doFetch(`${PANEL_API_PREFIX}/${path}`, options);
+  };
+  let cached = null;
+  let cachedAt = 0;
+  let inflight = null;
+  const invalidate = () => {
+    cached = null;
+    cachedAt = 0;
+  };
+  const getState = async () => {
+    if (cached !== null && Date.now() - cachedAt < STATE_CACHE_MS) return cached;
+    if (inflight !== null) return inflight;
+    inflight = (async () => {
+      const res = await request("state", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store"
+      });
+      if (!res || res.ok !== true) {
+        throw new Error("panel state unavailable");
+      }
+      const body = await res.json();
+      if (!body || body.ok !== true || !body.value || typeof body.value !== "object") {
+        throw new Error("invalid panel state");
+      }
+      cached = body.value;
+      cachedAt = Date.now();
+      return cached;
+    })().finally(() => {
+      inflight = null;
+    });
+    return inflight;
+  };
+  const post = async (path, payload) => {
+    const res = await request(path, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Accept: "application/json" },
+      body: JSON.stringify(payload),
+      cache: "no-store"
+    });
+    if (!res || res.ok !== true) {
+      throw new Error(`panel request failed: ${path}`);
+    }
+    const body = await res.json();
+    invalidate();
+    return body && body.ok === true;
+  };
+  return {
+    getState,
+    invalidate,
+    sendAction: (nonce, id, arg) => post("action", { nonce, id, arg }),
+    trigger: (kind) => post("trigger", { kind })
+  };
+}
 
 // src/client/core/locale.js
 var messages = {
@@ -775,20 +837,12 @@ var messages = {
 };
 
 // src/client/data/readers.js
-function createReaders(ctx) {
+function createReaders(ctx, api) {
   const form = ctx.configForms.get("settings-sync");
   const readSyncResult = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncResult;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncResult;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.nonce !== "number") return null;
@@ -931,17 +985,9 @@ function createReaders(ctx) {
     }
   };
   const readSyncProgress = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncProgress;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncProgress;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.nonce !== "number") return null;
@@ -959,17 +1005,9 @@ function createReaders(ctx) {
     }
   };
   const readSyncState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -1035,17 +1073,9 @@ function createReaders(ctx) {
     }
   };
   const readCredentialState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.credentialState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.credentialState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -1060,17 +1090,9 @@ function createReaders(ctx) {
     }
   };
   const readGitEnvironment = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.gitEnvironment;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.gitEnvironment;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -1086,17 +1108,9 @@ function createReaders(ctx) {
     }
   };
   const readCommits = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.commits;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.commits;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -1121,17 +1135,9 @@ function createReaders(ctx) {
     }
   };
   const readOpenLogsState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync"
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.openLogsState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.openLogsState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -1176,7 +1182,9 @@ function createReaders(ctx) {
     readCredentialState,
     readGitEnvironment,
     readOpenLogsState,
-    readCommits
+    readCommits,
+    sendAction: api.sendAction,
+    trigger: api.trigger
   };
 }
 
@@ -2735,6 +2743,8 @@ function usePanel({
   readGitEnvironment,
   readOpenLogsState,
   readCommits,
+  sendAction,
+  trigger,
   t
 }) {
   const [snap, setSnap] = (0, import_react4.useState)(() => form.getSnapshot());
@@ -3077,10 +3087,7 @@ function usePanel({
         settle = resolve;
       });
       try {
-        const ok = await form.set(
-          "actionRequest",
-          JSON.stringify({ nonce, id, arg: arg || "" })
-        );
+        const ok = await sendAction(nonce, id, arg || "");
         if (!ok) {
           setSyncing(false);
           setRunningAction(null);
@@ -3221,7 +3228,7 @@ function usePanel({
       saving,
       syncing,
       dirty,
-      form,
+      sendAction,
       t,
       readSyncResult,
       readSyncState,
@@ -3414,12 +3421,10 @@ function usePanel({
   );
   const needsBaseline = syncState !== null && syncState.hasBaseline === false && !syncState.remoteEmpty;
   const probeAliveRef = (0, import_react4.useRef)(true);
-  const probeTimerRef = (0, import_react4.useRef)(null);
   const probeEnvironment = (0, import_react4.useCallback)(async (silent = false) => {
-    const nonce = Date.now();
     if (!silent) announce(t("envChecking"), "info");
     try {
-      const ok = await form.set("gitProbeTrigger", nonce);
+      const ok = await trigger("git-probe");
       if (!probeAliveRef.current) return;
       if (!ok) {
         if (!silent) announce(t("credentialUnknown"), "error");
@@ -3430,31 +3435,20 @@ function usePanel({
       return;
     }
     if (!readGitEnvironment && !readCredentialState) return;
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await new Promise((resolve) => {
-        probeTimerRef.current = setTimeout(resolve, 300);
-      });
-      probeTimerRef.current = null;
-      if (!probeAliveRef.current) return;
-      let envState;
-      let credState;
-      try {
-        envState = readGitEnvironment ? await readGitEnvironment() : null;
-        credState = readCredentialState ? await readCredentialState() : null;
-      } catch {
-        continue;
-      }
-      if (!probeAliveRef.current) return;
-      if (envState !== null && envState !== void 0) setGitEnv(envState);
-      if (credState !== null && credState !== void 0)
-        setCredential(credState);
-      if (envState !== null && envState !== void 0 || credState !== null && credState !== void 0) {
-        if (!silent) announce("", "info");
-        return;
-      }
+    let envState;
+    let credState;
+    try {
+      envState = readGitEnvironment ? await readGitEnvironment() : null;
+      credState = readCredentialState ? await readCredentialState() : null;
+    } catch {
+      if (!silent && probeAliveRef.current) announce(t("credentialUnknown"), "error");
+      return;
     }
-    if (!silent && probeAliveRef.current) announce(t("credentialUnknown"), "error");
-  }, [form, t, readGitEnvironment, readCredentialState]);
+    if (!probeAliveRef.current) return;
+    if (envState !== null && envState !== void 0) setGitEnv(envState);
+    if (credState !== null && credState !== void 0) setCredential(credState);
+    if (!silent) announce("", "info");
+  }, [trigger, t, readGitEnvironment, readCredentialState]);
   const recheckEnvironment = (0, import_react4.useCallback)(
     () => probeEnvironment(false),
     [probeEnvironment]
@@ -3468,10 +3462,9 @@ function usePanel({
     }
   }, [probeEnvironment]);
   const openLogs = (0, import_react4.useCallback)(async () => {
-    const nonce = Date.now();
     announce(t("openingLogs"), "info");
     try {
-      const ok = await form.set("openLogsTrigger", nonce);
+      const ok = await trigger("open-logs");
       if (!probeAliveRef.current) return;
       if (!ok) {
         announce(t("logsOpenFailed"), "error");
@@ -3482,32 +3475,21 @@ function usePanel({
       return;
     }
     if (!readOpenLogsState) return;
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await new Promise((resolve) => {
-        probeTimerRef.current = setTimeout(resolve, 300);
-      });
-      probeTimerRef.current = null;
-      if (!probeAliveRef.current) return;
-      let state;
-      try {
-        state = await readOpenLogsState();
-      } catch {
-        continue;
-      }
-      if (!probeAliveRef.current) return;
-      if (state === null || state === void 0) continue;
-      if (state.at < nonce) continue;
-      announce(state.ok ? t("logsOpened") : t("logsOpenFailed"), state.ok ? "info" : "error");
+    let state;
+    try {
+      state = await readOpenLogsState();
+    } catch {
+      announce(t("logsOpenFailed"), "error");
       return;
     }
-    if (probeAliveRef.current) announce(t("logsOpenFailed"), "error");
-  }, [form, t, readOpenLogsState]);
+    if (!probeAliveRef.current) return;
+    announce(state && state.ok ? t("logsOpened") : t("logsOpenFailed"), state && state.ok ? "info" : "error");
+  }, [trigger, t, readOpenLogsState]);
   (0, import_react4.useEffect)(
     () => {
       probeAliveRef.current = true;
       return () => {
         probeAliveRef.current = false;
-        if (probeTimerRef.current !== null) clearTimeout(probeTimerRef.current);
         if (syncTimer.current !== null) clearInterval(syncTimer.current);
         if (syncPollTimer.current !== null)
           clearInterval(syncPollTimer.current);
@@ -4656,7 +4638,6 @@ var inject = [
   "locale",
   "configForms",
   "remote",
-  "remote.settings",
   "remote.directoryPicker"
 ];
 function apply(ctx) {
@@ -4664,7 +4645,7 @@ function apply(ctx) {
     () => ctx.locale.register(NS, messages),
     "settings-sync: locale"
   );
-  const readers = createReaders(ctx);
+  const readers = createReaders(ctx, createPanelApi(ctx.fetch));
   return ctx.slots.inject("settings.section", () => {
     const disposeSection = ctx.slots.register(
       {

@@ -18,7 +18,7 @@ test('every domain and table name satisfies the storage naming rule', () => {
 
 test('the domain declares the state and both recovery tables', () => {
   const spec = createDomainSpec()
-  assert.deepEqual(Object.keys(spec.tables).sort(), ['active_action', 'journal', 'pending_settings', 'rollback', 'scheduler_state', 'sync_history'])
+  assert.deepEqual(Object.keys(spec.tables).sort(), ['active_action', 'journal', 'panel_channel', 'pending_settings', 'rollback', 'scheduler_state', 'sync_history'])
   // null is the "never written" sentinel, so the global schema must reject it or
   // every fresh domain would look corrupt.
   assert.equal(spec.global.schema.safeParse(null).success, false)

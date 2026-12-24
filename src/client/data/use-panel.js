@@ -22,6 +22,8 @@ export function usePanel({
   readGitEnvironment,
   readOpenLogsState,
   readCommits,
+  sendAction,
+  trigger,
   t,
 }) {
   const [snap, setSnap] = useState(() => form.getSnapshot());
@@ -307,10 +309,8 @@ export function usePanel({
 
   // 底层配置 revision 变化时（例如保存成功或外部编辑）重置草稿，但不要覆盖正在编辑的草稿。
   //
-  // 这里原本只看 saving/pendingPath，结果被 Host 的 volatile 发布坑了：本插件每次发布
-  // syncState 都会写一个 volatile 字段，配置 revision 因此上涨，这个 effect 就把用户刚改
-  // 还没保存的草稿整体重置回磁盘值。表现就是「我明明选了弹窗裁决，保存后却是本机优先」——
-  // 选择在按下保存之前就被悄悄扔掉了。所以只要草稿还是脏的，就一律不覆盖。
+  // 运行时通道已迁出配置文件，Host 发布 syncState/心跳不再抬高配置 revision；
+  // 但用户仍可能在保存途中编辑别的字段，所以只要草稿还是脏的，就一律不覆盖。
   const dirtyRef = useRef(false);
   useEffect(() => {
     if (saving || pendingPath !== null || dirtyRef.current) return;
@@ -564,10 +564,9 @@ export function usePanel({
     }
   }, [locked, dirty, drafts, currentFields, value.features, form, t]);
 
-  // 所有远程动作共用一种形状：把 JSON 请求 {nonce,id,arg} 写进 actionRequest，
+  // 所有远程动作共用一种形状：经同源 HTTP 把 {nonce,id,arg} 发给 Host，
   // 轮询 syncResult 直到那个确切的 nonce 回来，并且无论如何都释放按钮。
-  // 单一请求字段意味着一次点击就是一次原子写入；nonce 匹配保证上一次运行的旧结果
-  // 不会被当成这一次的结果显示。
+  // nonce 匹配保证上一次运行的旧结果不会被当成这一次的结果显示。
   const runAction = useCallback(
     async (id, arg, startedKey, options) => {
       // `locked` 包含两张待确认的卡片（恢复计划、回滚确认），而从卡片上按下去
@@ -633,10 +632,7 @@ export function usePanel({
         settle = resolve;
       });
       try {
-        const ok = await form.set(
-          "actionRequest",
-          JSON.stringify({ nonce, id, arg: arg || "" }),
-        );
+        const ok = await sendAction(nonce, id, arg || "");
         if (!ok) {
           setSyncing(false);
           // 请求没写出去，动作不可能有结果；不复位会让确认弹窗永远停在"运行中"。
@@ -652,7 +648,7 @@ export function usePanel({
         settle(null);
         return outcome;
       }
-      // 轮询 settings.describe() 找带我们 nonce 的结果。固定截止时间在这里行不通：
+      // 轮询 /api/settings-sync/state 找带我们 nonce 的结果。固定截止时间在这里行不通：
       // 恢复要逐个安装所有缺失的包，插件多的机器合理地要花几分钟——
       // 旧的 30 秒上限会在 Host 还在安装时报告「无结果」。改为按 Host 心跳判断新鲜度：
       // 只要它在推进，动作就还活着。
@@ -695,8 +691,8 @@ export function usePanel({
         announce(t("syncNoResult"), "error");
         settle(null);
       }, 1000);
-      // 这些读取每个都要一次 settings.describe() 往返，所以心跳每三个 tick 采样一次：
-      // 1.5 秒仍远低于卡死窗口，而结果检查保持原有节奏。
+      // 这些读取共享 HTTP 状态快照的短时缓存，心跳每三个 tick 采样一次，
+      // 结果检查保持原有节奏。
       let pollTicks = 0;
       syncPollTimer.current = setInterval(async () => {
         pollTicks += 1;
@@ -865,7 +861,7 @@ export function usePanel({
       saving,
       syncing,
       dirty,
-      form,
+      sendAction,
       t,
       readSyncResult,
       readSyncState,
@@ -1131,19 +1127,15 @@ export function usePanel({
     syncState.hasBaseline === false &&
     !syncState.remoteEmpty;
 
-  // git 探测的唯一出口：递增 gitProbeTrigger，让 Host 重建 transport（拾取刚改的
-  // gitExecutable）、重探 git，并重发 gitEnvironment 与 credentialState 两者。
+  // git 探测的唯一出口：经同源 HTTP 触发 Host 重建 transport（拾取刚改的
+  // gitExecutable）、重探 git，并等待它把 gitEnvironment 与 credentialState 发布完。
   // silent=true 供「首次切到设置页」用——那不是一次用户主动发起的检测，不该弹提示。
-  // 短暂轮询刷新后的值，让面板无需重载就更新；探测始终不发布则保留原状态。
-  // 探测是异步轮询：卸载后必须停下，否则 setTimeout 继续跑、setState 打到已卸载组件。
-  // 用 ref 记录存活状态（回调闭包拿不到最新的局部变量），并把等待中的 timer 收进 ref 以便清理。
+  // 用 ref 记录存活状态（回调闭包拿不到最新的局部变量），卸载后不再 setState。
   const probeAliveRef = useRef(true);
-  const probeTimerRef = useRef(null);
   const probeEnvironment = useCallback(async (silent = false) => {
-    const nonce = Date.now();
     if (!silent) announce(t("envChecking"), "info");
     try {
-      const ok = await form.set("gitProbeTrigger", nonce);
+      const ok = await trigger("git-probe");
       if (!probeAliveRef.current) return;
       if (!ok) {
         if (!silent) announce(t("credentialUnknown"), "error");
@@ -1154,41 +1146,20 @@ export function usePanel({
       return;
     }
     if (!readGitEnvironment && !readCredentialState) return;
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      // 有界等待（10 次 × 300ms），且 timer 可取消：卸载时 clearTimeout 后 Promise 不再 resolve。
-      await new Promise((resolve) => {
-        probeTimerRef.current = setTimeout(resolve, 300);
-      });
-      probeTimerRef.current = null;
-      if (!probeAliveRef.current) return;
-      // Host 会为这个触发器重发两个字段；两个都读，一次点击才能刷新整个区块而不是一半。
-      // 读取失败当作"这一轮还没发布"继续等，别让一次性探测变成未处理的 rejection。
-      let envState;
-      let credState;
-      try {
-        envState = readGitEnvironment
-          ? await readGitEnvironment()
-          : null;
-        credState = readCredentialState
-          ? await readCredentialState()
-          : null;
-      } catch {
-        continue;
-      }
-      if (!probeAliveRef.current) return;
-      if (envState !== null && envState !== undefined) setGitEnv(envState);
-      if (credState !== null && credState !== undefined)
-        setCredential(credState);
-      if (
-        (envState !== null && envState !== undefined) ||
-        (credState !== null && credState !== undefined)
-      ) {
-        if (!silent) announce("", "info");
-        return;
-      }
+    let envState;
+    let credState;
+    try {
+      envState = readGitEnvironment ? await readGitEnvironment() : null;
+      credState = readCredentialState ? await readCredentialState() : null;
+    } catch {
+      if (!silent && probeAliveRef.current) announce(t("credentialUnknown"), "error");
+      return;
     }
-    if (!silent && probeAliveRef.current) announce(t("credentialUnknown"), "error");
-  }, [form, t, readGitEnvironment, readCredentialState]);
+    if (!probeAliveRef.current) return;
+    if (envState !== null && envState !== undefined) setGitEnv(envState);
+    if (credState !== null && credState !== undefined) setCredential(credState);
+    if (!silent) announce("", "info");
+  }, [trigger, t, readGitEnvironment, readCredentialState]);
 
   // 「重新检测」按钮：一次有提示的探测。
   const recheckEnvironment = useCallback(
@@ -1209,13 +1180,12 @@ export function usePanel({
   }, [probeEnvironment]);
 
   // 「打开日志」交给 Host 做：面板在浏览器里，打不开本地文件夹。
-  // 它走 volatile 触发器而不是动作通道——打开一个文件夹不是一次同步，不该让整个面板
-  // 进入"正在同步"、也不该锁住备份/恢复按钮。写一个 nonce，轮询读回结果，然后给一句提示。
+  // 它走 HTTP 的 open-logs 触发器而不是动作通道——打开一个文件夹不是一次同步，
+  // 不该让整个面板进入"正在同步"、也不该锁住备份/恢复按钮。
   const openLogs = useCallback(async () => {
-    const nonce = Date.now();
     announce(t("openingLogs"), "info");
     try {
-      const ok = await form.set("openLogsTrigger", nonce);
+      const ok = await trigger("open-logs");
       if (!probeAliveRef.current) return;
       if (!ok) {
         announce(t("logsOpenFailed"), "error");
@@ -1226,37 +1196,24 @@ export function usePanel({
       return;
     }
     if (!readOpenLogsState) return;
-    for (let attempt = 0; attempt < 10; attempt += 1) {
-      await new Promise((resolve) => {
-        probeTimerRef.current = setTimeout(resolve, 300);
-      });
-      probeTimerRef.current = null;
-      if (!probeAliveRef.current) return;
-      let state;
-      try {
-        state = await readOpenLogsState();
-      } catch {
-        continue;
-      }
-      if (!probeAliveRef.current) return;
-      if (state === null || state === undefined) continue;
-      // 只认这一次点击之后发布的结果：Host 可能还挂着上一次的 ok。
-      // 用 `<` 而不是 `<=`：同一毫秒内发布也算这一次。
-      if (state.at < nonce) continue;
-      announce(state.ok ? t("logsOpened") : t("logsOpenFailed"), state.ok ? "info" : "error");
+    let state;
+    try {
+      state = await readOpenLogsState();
+    } catch {
+      announce(t("logsOpenFailed"), "error");
       return;
     }
-    if (probeAliveRef.current) announce(t("logsOpenFailed"), "error");
-  }, [form, t, readOpenLogsState]);
+    if (!probeAliveRef.current) return;
+    announce(state && state.ok ? t("logsOpened") : t("logsOpenFailed"), state && state.ok ? "info" : "error");
+  }, [trigger, t, readOpenLogsState]);
 
   useEffect(
     () => {
       // StrictMode 下 effect 会 mount→unmount→mount，setup 里要把存活标志恢复回来。
       probeAliveRef.current = true;
       return () => {
-        // 探测轮询必须随卸载停下：清 timer + 翻转存活标志（await 之后的步骤据此退出）。
+        // 翻转存活标志，让 await 之后的步骤据此退出，不向已卸载组件 setState。
         probeAliveRef.current = false;
-        if (probeTimerRef.current !== null) clearTimeout(probeTimerRef.current);
         // 两者现在都是间隔：卡死守卫按 tick 走，与最后一次心跳比较，而不是在固定截止时间触发一次。
         if (syncTimer.current !== null) clearInterval(syncTimer.current);
         if (syncPollTimer.current !== null)

@@ -122,6 +122,8 @@ function loadClient() {
 function fakeCtx(options = {}) {
   const registered = [];
   const setCalls = [];
+  const postCalls = [];
+  const triggers = [];
   const locale = {
     register: () => {},
     bind: () => (key) => key,
@@ -142,21 +144,7 @@ function fakeCtx(options = {}) {
     },
     subscribe: () => () => {},
   };
-  const ctx = {
-    effect: (fn) => fn(),
-    locale,
-    configForms: {
-      get: () => form,
-    },
-    remote: {
-      settings: {
-        describe: async () => ({
-          ok: true,
-          value: {
-            namespaces: [
-              {
-                ns: "settings-sync",
-                value: {
+  const panelState = {
                   syncState: JSON.stringify({
                     revision: 2,
                     hasBaseline: true,
@@ -258,12 +246,26 @@ function fakeCtx(options = {}) {
                     ],
                     at: 1,
                   }),
-                },
-              },
-            ],
-          },
-        }),
-      },
+  };
+  // 同源 HTTP 通道的假实现：GET state 返回面板存储快照，POST 记入账本。
+  const fetch = async (url, init = {}) => {
+    const path = String(url);
+    if (path.endsWith("/state")) {
+      return { ok: true, json: async () => ({ ok: true, value: panelState }) };
+    }
+    const payload = init.body ? JSON.parse(init.body) : null;
+    if (path.endsWith("/action")) postCalls.push(payload);
+    else triggers.push(payload);
+    return { ok: true, json: async () => ({ ok: true }) };
+  };
+  const ctx = {
+    effect: (fn) => fn(),
+    locale,
+    fetch,
+    configForms: {
+      get: () => form,
+    },
+    remote: {
       directoryPicker: {
         pick: async () => ({ ok: true, value: "/tmp" }),
         list: async () => ({ ok: true, value: { home: "/home/me" } }),
@@ -277,7 +279,7 @@ function fakeCtx(options = {}) {
       },
     },
   };
-  return { ctx, registered, setCalls };
+  return { ctx, registered, setCalls, postCalls, triggers, panelState, panelStateMutator: (fn) => { fn(panelState); } };
 }
 
 test("client.js registers a settings section and exposes the expected inject list", () => {
@@ -287,7 +289,6 @@ test("client.js registers a settings section and exposes the expected inject lis
     "locale",
     "configForms",
     "remote",
-    "remote.settings",
     "remote.directoryPicker",
   ]);
   assert.equal(typeof exports.apply, "function");
@@ -315,6 +316,8 @@ test("apply registers one section whose injected readers all exist", () => {
     "readCredentialState",
     "readGitEnvironment",
     "readOpenLogsState",
+    "sendAction",
+    "trigger",
   ]) {
     assert.ok(key in injected, `injected.${key} 缺失`);
   }
@@ -508,9 +511,9 @@ test("tab bar sticks to the top and the action bar sticks to the bottom", () => 
   assert.ok(containers.length > 0, "保存按钮所在的底部栏要固定在底部");
 });
 
-test("git is probed only when the settings tab is first opened", () => {
+test("git is probed only when the settings tab is first opened", async () => {
   const { exports, reset } = loadClient();
-  const { ctx, registered, setCalls } = fakeCtx({
+  const { ctx, registered, triggers } = fakeCtx({
     value: { repo: "owner/repo", branch: "main", features: {} },
   });
   reset();
@@ -527,24 +530,29 @@ test("git is probed only when the settings tab is first opened", () => {
     );
   };
   const probeCount = () =>
-    setCalls.filter(([key]) => key === "gitProbeTrigger").length;
+    triggers.filter((payload) => payload && payload.kind === "git-probe").length;
+  const flush = () => new Promise((resolve) => setImmediate(resolve));
 
   // 挂载本身不探测——这正是把两次 git 子进程从启动路径上挪走的客户端保证。
   reset();
   component({ ...injected, t });
+  await flush();
   assert.equal(probeCount(), 0, "挂载面板不该触发 git 探测");
 
   // 停在远端页也不探测。
   tabs()[1].props.onClick();
+  await flush();
   assert.equal(probeCount(), 0, "远端页不该触发 git 探测");
 
   // 第一次进入设置页，静默探测一次。
   tabs()[3].props.onClick();
+  await flush();
   assert.equal(probeCount(), 1, "首次进入设置页应探测一次");
 
   // 来回切页不重复。
   tabs()[1].props.onClick();
   tabs()[3].props.onClick();
+  await flush();
   assert.equal(probeCount(), 1, "重复进入设置页不该再次探测");
 });
 
@@ -670,37 +678,25 @@ test("readSyncState treats a missing lastSyncAt as never synced", async () => {
   // "从未同步"处理会误报常驻警告，但 hasBaseline 仍由旧字段独立表达，所以这里的
   // null 只表示"没有同步时间"），绝不能让 JSON.parse 或字段缺失炸掉整个读取。
   const { exports, reset } = loadClient();
-  const { ctx, registered } = fakeCtx();
-  const describe = ctx.remote.settings.describe;
-  ctx.remote.settings.describe = async () => {
-    const result = await describe();
-    const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
-    const state = JSON.parse(entry.value.syncState);
-    delete state.lastSyncAt;
-    entry.value.syncState = JSON.stringify(state);
-    return result;
-  };
+  const { ctx, registered, panelState } = fakeCtx();
+  const state = JSON.parse(panelState.syncState);
+  delete state.lastSyncAt;
+  panelState.syncState = JSON.stringify(state);
   reset();
   exports.apply(ctx);
   const injected = registered[0].meta.inject();
-  const state = await injected.readSyncState();
-  assert.equal(state.lastSyncAt, null);
+  const normalized = await injected.readSyncState();
+  assert.equal(normalized.lastSyncAt, null);
 });
 
 test("settings tab warns that scheduled backup is inactive before the first sync", async () => {
   const { exports, reset } = loadClient();
-  const { ctx, registered } = fakeCtx({
+  const { ctx, registered, panelState } = fakeCtx({
     value: { repo: "owner/repo", branch: "main", autoBackupInterval: 60 },
   });
-  const describe = ctx.remote.settings.describe;
-  ctx.remote.settings.describe = async () => {
-    const result = await describe();
-    const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
-    const state = JSON.parse(entry.value.syncState);
-    state.lastSyncAt = null;
-    entry.value.syncState = JSON.stringify(state);
-    return result;
-  };
+  const state = JSON.parse(panelState.syncState);
+  state.lastSyncAt = null;
+  panelState.syncState = JSON.stringify(state);
   reset();
   exports.apply(ctx);
   const injected = registered[0].meta.inject();
@@ -812,24 +808,18 @@ test("home tab is the default page and shows the activity timeline", async () =>
 
 test("a failed activity row is marked as failed and carries the error text", async () => {
   const { exports, reset } = loadClient();
-  const { ctx, registered } = fakeCtx();
+  const { ctx, registered, panelState } = fakeCtx();
   // 在默认夹具之上追加一条失败记录：首页必须把它和成功记录区分开。
-  const describe = ctx.remote.settings.describe;
-  ctx.remote.settings.describe = async () => {
-    const result = await describe();
-    const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
-    const state = JSON.parse(entry.value.syncState);
-    state.history.unshift({
-      id: "h-failed",
-      at: "2026-12-03T06:00:00.000Z",
-      kind: "backup",
-      revision: 3,
-      ok: false,
-      error: "[git] GIT_FAILED: push rejected",
-    });
-    entry.value.syncState = JSON.stringify(state);
-    return result;
-  };
+  const state = JSON.parse(panelState.syncState);
+  state.history.unshift({
+    id: "h-failed",
+    at: "2026-12-03T06:00:00.000Z",
+    kind: "backup",
+    revision: 3,
+    ok: false,
+    error: "[git] GIT_FAILED: push rejected",
+  });
+  panelState.syncState = JSON.stringify(state);
   reset();
   exports.apply(ctx);
   const injected = registered[0].meta.inject();
@@ -852,7 +842,7 @@ test("a failed activity row is marked as failed and carries the error text", asy
 test("an unreadable host payload degrades to null instead of throwing", async () => {
   const { exports, reset } = loadClient();
   const { ctx, registered } = fakeCtx();
-  ctx.remote.settings.describe = async () => {
+  ctx.fetch = async () => {
     throw new Error("boom");
   };
   reset();
@@ -870,32 +860,20 @@ test("readSyncResult keeps the oversized flag on conflict details", async () => 
   // Host 在差异过大时给详情打 oversized:true，冲突弹窗据此显示"差异过大，不展开"。
   // reader 之前重建详情对象时漏抄这个字段，弹窗拿到 undefined 就渲染成空差异。
   const { exports, reset } = loadClient();
-  const { ctx, registered } = fakeCtx();
-  ctx.remote.settings.describe = async () => ({
-    ok: true,
-    value: {
-      namespaces: [
-        {
-          ns: "settings-sync",
-          value: {
-            syncResult: JSON.stringify({
-              nonce: 9,
-              status: "needs-conflict-choice",
-              conflicts: ["settings/plugins/dsh-pet.json"],
-              conflictDetails: [
-                {
-                  path: "settings/plugins/dsh-pet.json",
-                  oversized: true,
-                  added: 0,
-                  removed: 0,
-                  hunks: [],
-                },
-              ],
-            }),
-          },
-        },
-      ],
-    },
+  const { ctx, registered, panelState } = fakeCtx();
+  panelState.syncResult = JSON.stringify({
+    nonce: 9,
+    status: "needs-conflict-choice",
+    conflicts: ["settings/plugins/dsh-pet.json"],
+    conflictDetails: [
+      {
+        path: "settings/plugins/dsh-pet.json",
+        oversized: true,
+        added: 0,
+        removed: 0,
+        hunks: [],
+      },
+    ],
   });
   reset();
   exports.apply(ctx);
@@ -950,14 +928,14 @@ test("every literal t(...) key exists in both locale tables", () => {
 });
 
 // 备份 / 恢复 / 快照三个按钮并排、外观一致，一次误点就会留下一个版本或覆盖本机设置。
-// 这条断言的是它们都不再直接发动作：先弹卡片，点了确认才写 actionRequest，
+// 这条断言的是它们都不再直接发动作：先弹卡片，点了确认才经 HTTP 发动作请求，
 // 点取消则什么都不发。三个入口各开一台"干净面板"，因为一旦确认，
 // 面板就进入忙态、按钮换成 syncing——那是另一段被测过的逻辑。
 test("backup, restore and snapshot ask for confirmation before acting", async () => {
-  // 每台面板都用同一份夹具，只是各自独立的 setCalls 账本。
+  // 每台面板都用同一份夹具，只是各自独立的 postCalls 账本。
   const panel = async () => {
     const { exports, reset } = loadClient();
-    const { ctx, registered, setCalls } = fakeCtx({
+    const { ctx, registered, postCalls, panelState } = fakeCtx({
       value: {
         repo: "owner/repo",
         branch: "main",
@@ -967,15 +945,9 @@ test("backup, restore and snapshot ask for confirmation before acting", async ()
     });
     // 夹具里默认挂着一个仍在跑的 restore-snapshot。那会让面板一直停在忙态上，
     // 挡住的正是这里要测的按钮——先把它摘掉，模拟一台安静下来的面板。
-    const describe = ctx.remote.settings.describe;
-    ctx.remote.settings.describe = async () => {
-      const result = await describe();
-      const entry = result.value.namespaces.find((ns) => ns.ns === "settings-sync");
-      const state = JSON.parse(entry.value.syncState);
-      delete state.action;
-      entry.value.syncState = JSON.stringify(state);
-      return result;
-    };
+    const state = JSON.parse(panelState.syncState);
+    delete state.action;
+    panelState.syncState = JSON.stringify(state);
     reset();
     exports.apply(ctx);
     const injected = registered[0].meta.inject();
@@ -1008,11 +980,10 @@ test("backup, restore and snapshot ask for confirmation before acting", async ()
       draw()
         .filter((node) => node.props.role === "dialog")
         .map((node) => node.props["aria-label"]);
-    // 只认真正发出去的动作请求：结果永远是最后一次写进去的那个 id。
+    // 只认真正发出去的动作请求：结果永远是最后一次 POST 上去的那个 id。
     const requested = () => {
-      const writes = setCalls.filter(([key]) => key === "actionRequest");
-      if (writes.length === 0) return null;
-      return JSON.parse(writes[writes.length - 1][1]).id;
+      if (postCalls.length === 0) return null;
+      return postCalls[postCalls.length - 1].id;
     };
     const settle = () => new Promise((r) => setImmediate(r));
     return { press, dialogs, requested, settle };

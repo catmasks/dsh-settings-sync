@@ -6,6 +6,36 @@
 
 /** profile patch 里的条目 id，也是配置面板用来识别本插件那一行的键。 */
 export const PLUGIN_ID = "settings-sync";
+/**
+ * 面板运行时通道名 → `panel_channel` 表的键。
+ *
+ * 这些是 Host 与面板之间的活数据（状态、进度、结果、诊断、提交历史），
+ * 不是用户配置：只落在插件私有存储域里，由同源 HTTP 通道读写，
+ * 绝不写进 profile 的 patch 文件。键用 snake_case 以兼容存储后端的文件名约束。
+ */
+export const PANEL_CHANNELS = Object.freeze({
+    syncState: 'sync_state',
+    syncResult: 'sync_result',
+    syncProgress: 'sync_progress',
+    credentialState: 'credential_state',
+    gitEnvironment: 'git_environment',
+    commits: 'commits',
+    openLogsState: 'open_logs_state',
+});
+/**
+ * 旧版本曾写进配置文件的运行时字段。启动迁移时从 profile override 中删除，
+ * 配置里从此只留下用户可编辑的配置项。
+ */
+export const LEGACY_CONFIG_CHANNELS = Object.freeze([
+    ...Object.keys(PANEL_CHANNELS),
+    'actionRequest',
+    'gitProbeTrigger',
+    'openLogsTrigger',
+]);
+/** 面板↔Host 的同源 HTTP 通道前缀。客户端常量需与之对齐。 */
+export const PANEL_API_PREFIX = '/api/settings-sync';
+/** 面板 POST 请求体的硬上限（字节）。 */
+export const PANEL_API_MAX_BODY_BYTES = 64 * 1024;
 /** 存储域名，落盘为 `storages/dsh_settings_sync.json`。 */
 export const DOMAIN_NAME = "dsh_settings_sync";
 /** 状态记录的 schema 版本。 */

@@ -1,25 +1,16 @@
-// 读取 Host 发布的 volatile 字段，归一化成面板能直接渲染的形状。
+// 读取 Host 经同源 HTTP 通道发布的运行时数据，归一化成面板能直接渲染的形状。
 //
-// 单独成文件是因为这一段全是「取 describe() -> 逐字段防御 -> 返回」，
+// 单独成文件是因为这一段全是「取状态快照 -> 逐字段防御 -> 返回」，
 // 与渲染无关；放在组件旁边会把组件本身淹掉。
 
-export function createReaders(ctx) {
+export function createReaders(ctx, api) {
   const form = ctx.configForms.get("settings-sync");
-  // 直接从 settings.describe() 读 volatile 的 syncResult 字段。
-  // 自定义的 Host->Client 事件无法转发（$on 白名单固定），
-  // 所以轮询这个字段才是「立即同步」可靠的反馈通道。
+  // 运行时数据是 Host 发布到插件私有存储域的活数据，经 /api/settings-sync/state 读回，
+  // 不再占用 settings.describe() 的配置字段。
   const readSyncResult = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncResult;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncResult;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.nonce !== "number") return null;
@@ -270,17 +261,9 @@ export function createReaders(ctx) {
   // 当前运行中动作的进度。恢复经 Host 逐个安装包，常常远超任何固定截止时间，
   // 所以新鲜度看 `at` 是否在动，而不是总耗时。没有在跑时返回 null。
   const readSyncProgress = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncProgress;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncProgress;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.nonce !== "number") return null;
@@ -298,23 +281,15 @@ export function createReaders(ctx) {
       return null;
     }
   };
-  // 从 volatile 的 credentialState 字段读 Host 发布的凭据探测结果。
+  // 从 credentialState 通道读 Host 发布的凭据探测结果。
   // Host 尚未探测或负载不可读时返回 null，好让面板保持中性，
   // 而不是让一个配置正确的用户去配助手。
   // 读取 Host 发布的基线视图。`hasBaseline: null` 表示读取失败，
   // 绝不能当成「没有基线」：面板会因此提供 join，可能覆盖一个已有数据的仓库。
   const readSyncState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.syncState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.syncState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -445,17 +420,9 @@ export function createReaders(ctx) {
     }
   };
   const readCredentialState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.credentialState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.credentialState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -472,21 +439,13 @@ export function createReaders(ctx) {
       return null;
     }
   };
-  // 从 volatile 的 gitEnvironment 字段读 Host 发布的 git 环境：
+  // 从 gitEnvironment 通道读 Host 发布的 git 环境：
   // {configuredExecutable, resolvedExecutable, version, error}。
   // Host 尚未发布时返回 null，好让环境区块渲染中性占位符，而不是声称 git 缺失。
   const readGitEnvironment = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.gitEnvironment;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.gitEnvironment;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -503,22 +462,14 @@ export function createReaders(ctx) {
       return null;
     }
   };
-  // 从 volatile 的 commits 字段读仓库的提交记录：
+  // 从 commits 通道读仓库的提交记录：
   // {commits:[{sha,at,kind,revision,subject}], unconfigured?, unsupported?, error?, at}。
   // 这份列表来自 git 本身，不依赖本机有没有同步过，所以"配了仓库地址就能看历史"。
   // Host 尚未发布时返回 null，好让远端页显示中性占位而不是"没有历史"。
   const readCommits = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.commits;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.commits;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -558,20 +509,12 @@ export function createReaders(ctx) {
       return null;
     }
   };
-  // 从 volatile 的 openLogsState 字段读"上一次打开日志"的结果：
+  // 从 openLogsState 通道读"上一次打开日志"的结果：
   // {ok, message?, at}。Host 尚未发布过时返回 null，好让调用方知道这一轮还没到。
   const readOpenLogsState = async () => {
-    const remote = ctx.remote && ctx.remote.settings;
-    if (!remote || typeof remote.describe !== "function") return null;
     try {
-      const response = await remote.describe();
-      if (!response || !response.ok || !response.value) return null;
-      const namespaces = response.value.namespaces || [];
-      const entry = namespaces.find(
-        (ns) => ns && ns.ns === "settings-sync",
-      );
-      if (!entry) return null;
-      const raw = entry.value && entry.value.openLogsState;
+      const snapshot = await api.getState();
+      const raw = snapshot && snapshot.openLogsState;
       if (typeof raw !== "string" || raw === "") return null;
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed !== "object") return null;
@@ -628,5 +571,7 @@ export function createReaders(ctx) {
     readGitEnvironment,
     readOpenLogsState,
     readCommits,
+    sendAction: api.sendAction,
+    trigger: api.trigger,
   };
 }

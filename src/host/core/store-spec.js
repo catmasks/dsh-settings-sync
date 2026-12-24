@@ -111,6 +111,17 @@ const schedulerStateSchema = z.strictObject({
 });
 /** 调度器状态也是单行表，键固定。 */
 export const SCHEDULER_STATE_KEY = 'current';
+/**
+ * 面板运行时通道（Host → 面板的活数据）。
+ *
+ * 键是 `PANEL_CHANNELS` 里的 snake_case 通道名，`value` 是已经过净化与归一化的
+ * JSON 字符串。`z.string()` 只约束容器类型；内容由各发布点与客户端读取器各自校验，
+ * 避免把整份面板协议在宿主 schema 里再抄一遍。
+ */
+const panelChannelSchema = z.strictObject({
+    value: z.string(),
+    at: z.number().int().nonnegative(),
+});
 /** 组装交给 `storageDomain.open()` 的完整域声明。 */
 export function createDomainSpec() {
     return {
@@ -124,6 +135,7 @@ export function createDomainSpec() {
             sync_history: { valueSchema: syncHistorySchema },
             active_action: { valueSchema: activeActionSchema },
             scheduler_state: { valueSchema: schedulerStateSchema },
+            panel_channel: { valueSchema: panelChannelSchema },
         },
     };
 }

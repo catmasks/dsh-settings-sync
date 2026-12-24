@@ -4,6 +4,8 @@
 // 保持一致；写错不会报错，只会让面板显示一个 Host 根本不认识的档位。
 
 export const NS = "settings.settingsSync";
+// 与 src/host/core/constants.js 的 PANEL_API_PREFIX 一一对应。
+export const PANEL_API_PREFIX = "/api/settings-sync";
 export const MIGRATION_TIMEOUT_MS = 30000;
 export const MIGRATION_SETTLE_MS = 1200;
 // 面板容忍心跳静止多久才判定动作已死。Host 每 PROGRESS_HEARTBEAT_MS（5 秒）重发一次，

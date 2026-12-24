@@ -28,11 +28,12 @@ const fs = {
     stat: (path) => nodeFs.stat(path),
     access: (path) => nodeFs.access(path),
 };
-import { ACTIVE_ACTION_TTL_MS, DEFAULT_ACTIVITY_LIMIT, DEFAULT_BRANCH, DEFAULT_MAX_SNAPSHOTS, DEFAULT_MAX_TOTAL_MEGABYTES, DEFAULT_PLUGIN_DATA_PATHS, FEATURE_IDS, LOCAL_DIR, LOG_DIR, MAX_MAX_TOTAL_MEGABYTES, MIN_MAX_TOTAL_MEGABYTES, PENDING_FLUSH_DELAY_MS, POLICIES, PROGRESS_HEARTBEAT_MS, SETTLE_TICK_MS, SETTLE_TIMEOUT_MS, } from './core/constants.js';
+import { ACTIVE_ACTION_TTL_MS, DEFAULT_ACTIVITY_LIMIT, DEFAULT_BRANCH, DEFAULT_MAX_SNAPSHOTS, DEFAULT_MAX_TOTAL_MEGABYTES, DEFAULT_PLUGIN_DATA_PATHS, FEATURE_IDS, LEGACY_CONFIG_CHANNELS, LOCAL_DIR, LOG_DIR, MAX_MAX_TOTAL_MEGABYTES, MIN_MAX_TOTAL_MEGABYTES, PANEL_CHANNELS, PENDING_FLUSH_DELAY_MS, PLUGIN_ID, POLICIES, PROGRESS_HEARTBEAT_MS, SETTLE_TICK_MS, SETTLE_TIMEOUT_MS, } from './core/constants.js';
 import { createAutoBackup, createAutoRestore, normalizeAutoSchedules } from './sync/auto-backup.js';
 import { fail, isSyncError, redactError } from './core/errors.js';
 import { readFeatureFlags } from './core/feature-registry.js';
-import { parseActionRequest, resolveAction } from './panel/actions.js';
+import { resolveAction } from './panel/actions.js';
+import { createPanelChannel } from './panel/http-channel.js';
 import { createGitTransport } from './sync/git-transport.js';
 import { createLocalState } from './sync/local-state.js';
 import { createDshWriter } from './dsh/dsh-writer.js';
@@ -56,7 +57,7 @@ export const Config = s.object({
     // 所有字段都是 volatile：设置 UI 通过 dsh-settings 的 configForms 写入，它只接受
     // volatile 路径，也只把 volatile 字段投影进快照（dsh-settings 里的 isVolatilePath /
     // volatileForm）。非 volatile 字段在面板里既看不见也写不了。
-    // Host 监听 loader/volatile-update，在这些字段变化时重建 orchestrator 并重排定时备份，
+    // Host 监听 loader/volatile-update，在连接字段变化时重建 orchestrator 并重排定时备份，
     // 效果等同于一次 fiber 重载，但不需要真的重载。
     workspacePath: s.string().default('').volatile(),
     repo: s.string().default('').volatile(),
@@ -78,38 +79,12 @@ export const Config = s.object({
     // 数字二次校验总量。单位取 MB 而不是字节：面板上是人填的数字，字节太长且易错。
     // volatile 是为了面板可写；loader/volatile-update 会重建端口与编排器。
     maxTotalMegabytes: s.number().default(DEFAULT_MAX_TOTAL_MEGABYTES).volatile(),
-    // 所有面板动作的唯一请求通道。面板在这里写一个 JSON 字符串 {nonce,id,arg}，Host 监听
-    // 该路径，用动作白名单校验 `id`，执行它，并用同一个 nonce 把结果发布到 syncResult。
-    // 只用一个字段（而不是每个动作一个），一次点击就是一次原子写入，新增动作也不必加字段。
-    actionRequest: s.string().default('').volatile(),
-    // 只给 UI 的读取通道：描述当前基线与任何被中断的同步，面板据此提供 join/回滚，
-    // 无需命令层。
-    syncState: s.string().default('').volatile(),
-    // 只给 UI 的反馈通道：立即备份结算后，Host 在这里写 JSON 字符串 {nonce,ok,message,at}。
-    // 面板轮询 settings.describe() 读回（自定义的 Host->Client 事件无法转发）。
-    // volatile 是为了经 configForms 可读可写，并且不会混进同步数据。
-    syncResult: s.string().default('').volatile(),
-    // 只给 UI 的进度通道。恢复要经由 Host 自己的安装器逐个安装缺失的包，在全新机器上
-    // 常常要几分钟——远超面板能事先定下的任何期限。因此动作运行期间 Host 在这里发布心跳
-    // （{nonce, phase, total, done, current, at}），面板把"心跳还在动"当作"还在干活"，
-    // 而不是去量总耗时。
-    syncProgress: s.string().default('').volatile(),
-    // 只给 UI 的诊断：JSON {ready,helpers,checkedAt}，说明本机 git 有没有 credential.helper。
-    // 与 syncResult 一样是只读通道。`ready: null` 表示探测本身失败（未知，不是"缺失"）。
-    credentialState: s.string().default('').volatile(),
+    // 面板动作与所有只读通道（syncState / syncResult / syncProgress / 诊断 / 提交历史）
+    // 都不再是配置字段：它们走插件私有存储域 + 同源 HTTP 通道（见 panel/http-channel.js）。
+    // Config 里只留用户可编辑、需要持久化的配置项，配置文件不会被运行时数据撑大。
     // 可选的 git 可执行文件绝对路径。留空表示从 PATH 自动探测，这也是本机其它 git 客户端
     // 的做法。volatile 是为了面板能设置它，并由 loader/volatile-update 监听器重建 git。
     gitExecutable: s.string().default('').volatile(),
-    // 给面板"重新检测"按钮用的 volatile 触发器：写入一个新 nonce，Host 就会重新探测 git
-    // 并重新发布 gitEnvironment。
-    gitProbeTrigger: s.number().default(0).volatile(),
-    // 只给 UI 的诊断：JSON {configuredExecutable,resolvedExecutable,version,error}，
-    // 由 Host 发布，面板像读 syncResult 一样经 settings.describe() 读回。
-    gitEnvironment: s.string().default('').volatile(),
-    // 只给 UI 的历史通道：仓库里的提交记录（JSON 数组），最新的在前。
-    // 与 syncState.history 不同，它来自 git 而不是本机的活动表，所以只要配了
-    // 仓库地址就能看——包括别的机器推上去的版本，以及本机从未同步过的版本。
-    commits: s.string().default('').volatile(),
     // 自动恢复遇到冲突时的处理方式：local = 本机优先（默认），prompt = 弹窗裁决。
     // 手动恢复永远弹窗裁决，不受这个字段影响。
     // volatile：这些字段通过 configEditor.edit() 原地生效。
@@ -121,13 +96,6 @@ export const Config = s.object({
     // 单文件上限 5 MB，超出滚动成 `.1`。关掉之后不再写新日志，已有日志保留。
     // 不放进 CONNECTION_PATHS：它不影响连接，改它不该重建 orchestrator 或重启调度器。
     errorLogEnabled: s.boolean().default(true).volatile(),
-    // 给面板"打开日志"按钮用的 volatile 触发器：写入一个新 nonce，Host 就打开日志目录。
-    // 它刻意不走 actionRequest 动作通道：那个通道会锁住整个面板、发心跳、写活动记录，
-    // 对一个纯 spawn 的瞬时操作来说全是噪声，面板还会显示"正在同步"。
-    openLogsTrigger: s.number().default(0).volatile(),
-    // 只给 UI 的结果通道：JSON {ok, message?, at}，说明上一次"打开日志"成没成。
-    // 与 syncResult 一样是只读的，面板轮询读回后给一句提示。
-    openLogsState: s.string().default('').volatile(),
     features: s.object({
         // 面板上勾选的九类数据。键名与 FEATURE_IDS / manifest 的 kind 完全一致：
         // "勾选了这一类"和"manifest 里有没有这一层"必须是同一件事。
@@ -407,19 +375,19 @@ export async function apply(ctx, config) {
     }
     // 「打开日志」不走编排器，也不走动作通道：它不需要状态、不需要网络，只是一个子进程。
     // 动作通道会为此锁住整个面板、发心跳、写活动记录，用户会看到"正在同步"——
-    // 而这里做的事跟同步毫无关系。改用 volatile 触发器（同 gitProbeTrigger），
-    // 面板写一个 nonce，Host 打开日志并发布结果，全程不进入同步态。
+    // 而这里做的事跟同步毫无关系。改用 HTTP 的 open-logs 触发器，
+    // Host 打开日志并发布结果，全程不进入同步态、也不写配置文件。
     async function runOpenLogs() {
         try {
             await openLogs();
-            await publishVolatile('openLogsState', JSON.stringify({ ok: true, at: Date.now() }));
+            await publishChannel('openLogsState', JSON.stringify({ ok: true, at: Date.now() }));
         }
         catch (error) {
             const message = failureDetail(error, 'cannot open the log folder');
             lastPublishError = message;
             void errorLog.record('open-logs', message);
             try {
-                await publishVolatile('openLogsState', JSON.stringify({ ok: false, message, at: Date.now() }));
+                await publishChannel('openLogsState', JSON.stringify({ ok: false, message, at: Date.now() }));
             }
             catch {
                 /* 结果发不出去时错误已经进日志，面板保留上一次的状态 */
@@ -452,7 +420,7 @@ export async function apply(ctx, config) {
     let lastStartupError;
     // 下面几格各自只属于一种失败，绝不复用 lastAutoBackupError：面板把那格标成
     // "定时备份失败"，把 publish 或配置重载的失败塞进去会让用户去查一个根本没坏的备份功能。
-    let lastPublishError;       // volatile 通道（syncState/credential/git/commits/syncResult）发布失败
+    let lastPublishError;       // 面板存储域通道（syncState/credential/git/commits/syncResult）发布失败
     // 发布去重：载荷里带时间戳（syncState 的 checkedAt、commits 的 at），若每轮都写，
     // 会形成 "发布 → 落盘 → config-reload → 再发布" 的自激闭环，宿主不停 reconcile
     // patches，整台 DSH 卡死。比较时剔除那些"这次读于何时"的字段，见 publish-guard.js。
@@ -648,37 +616,23 @@ export async function apply(ctx, config) {
         startSchedulers({ catchUp: true });
         return () => stopSchedulers();
     }, 'settings-sync:auto-sync');
-    // 把立即备份的结果写回 volatile 的 syncResult 字段，好让设置面板轮询
-    // settings.describe() 并显示真实结果。自定义的 Host->Client 事件无法转发
-    // （ctx.remote.$on 有固定白名单），所以这个配置字段就是反馈通道。
-    //
-    // 这次写入不能跑在触发它自己的那个事务里。面板通过 configEditor.edit() 写
-    // actionRequest，而 edit() 会把写入包进 hmr.runExclusive()；Loader 的协调随后在
-    // 该事务仍开着的时候发出 loader/volatile-update。一次很快结算的同步（在任何远端 I/O
-    // 之前就被守卫拒绝，例如缺凭据助手）会在那个窗口里走到这里，而嵌套的 edit() 再次
-    // 请求 runExclusive()，会被直接拒绝——HMR 事务不能嵌套。推迟到一个宏任务并做有限次
-    // 重试，让外层事务先提交。
-    const SYNC_RESULT_ATTEMPTS = 5;
-    const SYNC_RESULT_RETRY_DELAY_MS = 400;
-    const SYNC_RESULT_ID = 'settings-sync';
-    // 在 apply 期间捕获，此时没有活动的 HMR 事务，因此监听器里的写入可以逃出该事务的
-    // 异步上下文。
+    // 运行时通道写进插件私有存储域，面板经同源 HTTP 读回：状态、心跳、结果、
+    // 诊断和提交历史都不再占用 profile 配置字段（也不会触发 config-reload）。
+    const CHANNEL_WRITE_ATTEMPTS = 5;
+    const CHANNEL_WRITE_RETRY_DELAY_MS = 400;
+    // 在 apply 期间捕获，此时没有活动的 HMR 事务，因此配置写入（恢复设置、
+    // 补写排队设置、旧通道清理）可以逃出调用方的异步上下文。
     const detachedScope = createDetachedScope('settings-sync:sync-result');
-    // 发布本插件配置条目里的一个 volatile 字段。逃出调用方的 HMR 事务（见上），并对普通
-    // 的锁竞争做重试。
-    function publishVolatile(field, serialized) {
-        return detachedScope.run(() => retryAsync(async () => {
-            const entry = configEditor.entries().find((candidate) => candidate.options?.id === SYNC_RESULT_ID);
-            if (entry === undefined)
-                throw new Error('settings-sync config entry is no longer available');
-            await configEditor.edit(entry, (current) => ({
-                ...(current !== null && typeof current === 'object' ? current : {}),
-                [field]: serialized,
-            }));
-        }, { attempts: SYNC_RESULT_ATTEMPTS, delayMs: SYNC_RESULT_RETRY_DELAY_MS }));
+    function publishChannel(field, serialized) {
+        const key = PANEL_CHANNELS[field];
+        if (key === undefined)
+            throw new Error(`unknown panel channel: ${field}`);
+        return getDomain().then((handle) => retryAsync(async () => {
+            await handle.table('panel_channel').put(key, { value: serialized, at: Date.now() });
+        }, { attempts: CHANNEL_WRITE_ATTEMPTS, delayMs: CHANNEL_WRITE_RETRY_DELAY_MS }));
     }
     function writeSyncResult(value) {
-        return publishVolatile('syncResult', JSON.stringify(value));
+        return publishChannel('syncResult', JSON.stringify(value));
     }
     /**
      * 把一次发布/动作失败压成一句可展示、不含凭据的文本。
@@ -692,7 +646,7 @@ export async function apply(ctx, config) {
         const detail = redactError(error instanceof Error ? error.message : String(error));
         return detail === '' ? fallback : `${fallback}: ${detail}`;
     }
-    // 进度走单独的字段，因为它描述的是仍在进行的工作：syncResult 只在动作结算时写一次。
+    // 进度走单独的通道，因为它描述的是仍在进行的工作：syncResult 只在动作结算时写一次。
     // nonce 把心跳与发起它的请求绑在一起，所以已结束动作的过期更新，永远无法让新动作看起来
     // 还活着。
     //
@@ -717,7 +671,7 @@ export async function apply(ctx, config) {
         const payload = JSON.stringify({ nonce: activeActionNonce, id: activeActionId ?? null, ...update, at: Date.now() });
         // 发后不管，但串行：恢复绝不能等一个 UI 字段，而两次重叠写同一字段会互相竞争。
         progressChain = progressChain
-            .then(() => publishVolatile('syncProgress', payload))
+            .then(() => publishChannel('syncProgress', payload))
             .catch((error) => {
                 // 发布失败就不能把这条更新算作"已发"：键停在原值会让后续心跳
                 // 因去重而跳过同一条，这条进度永远到不了面板。留一条脱敏线索。
@@ -966,7 +920,7 @@ export async function apply(ctx, config) {
             // reconcile patches，整台 DSH 卡死。
             if (syncStateGuard.isDuplicate(payload))
                 return;
-            await publishVolatile('syncState', JSON.stringify(payload));
+            await publishChannel('syncState', JSON.stringify(payload));
             syncStateGuard.remember(payload);
         }
         catch (error) {
@@ -990,7 +944,7 @@ export async function apply(ctx, config) {
             state = buildCredentialFailureState(checkedAt);
         }
         try {
-            await publishVolatile('credentialState', JSON.stringify(state));
+            await publishChannel('credentialState', JSON.stringify(state));
         }
         catch (error) {
             lastPublishError = failureDetail(error, 'failed to publish credential state');
@@ -1013,7 +967,7 @@ export async function apply(ctx, config) {
             });
         }
         try {
-            await publishVolatile('gitEnvironment', payload);
+            await publishChannel('gitEnvironment', payload);
         }
         catch (error) {
             lastPublishError = failureDetail(error, 'failed to publish git environment');
@@ -1050,7 +1004,7 @@ export async function apply(ctx, config) {
             // config-reload——不比较就是一个自我维持的循环。
             if (commitsGuard.isDuplicate(JSON.parse(payload)))
                 return;
-            await publishVolatile('commits', payload);
+            await publishChannel('commits', payload);
             commitsGuard.remember(JSON.parse(payload));
         }
         catch (error) {
@@ -1078,9 +1032,42 @@ export async function apply(ctx, config) {
             // 上一次恢复因为插件需要重启而留下的设置。那是恢复的延迟另一半：此时 loader 已完成
             // 条目组装，上次启动时只是缺席的插件，现在终于能接受它的配置。
             void applyPendingSettings();
+            // 旧版本把运行时通道写进了 profile 配置。只清理一次：读不到 override 或已清干净
+            // 时直接返回，不会反复触发 config-reload。
+            void cleanupLegacyConfig().catch((error) => {
+                const message = failureDetail(error, 'failed to clean legacy config channels');
+                lastStartupError = message;
+                void errorLog.record('config-cleanup', message);
+            });
         }, 0);
         return () => clearTimeout(timer);
     }, 'settings-sync:startup');
+    /**
+     * 把旧版本写进 profile 配置的运行时字段一次性删掉。
+     *
+     * 只动 profile 自己的 override 层：更高层（如 home patch）若仍写着这些键，
+     * 交给用户手工清理，configEditor.edit 会拒绝覆盖高层，不能在这里吞掉。
+     */
+    async function cleanupLegacyConfig() {
+        const entry = configEditor.entries().find((candidate) => candidate.options?.id === PLUGIN_ID);
+        if (entry === undefined)
+            return;
+        const mine = configEditor.configuration().find((row) => row.entry?.options?.id === PLUGIN_ID);
+        if (mine === undefined || !LEGACY_CONFIG_CHANNELS.some((key) => Object.hasOwn(mine.override, key)))
+            return;
+        await detachedScope.run(() => retryAsync(async () => {
+            const current = configEditor.entries().find((candidate) => candidate.options?.id === PLUGIN_ID);
+            if (current === undefined)
+                return;
+            await configEditor.edit(current, (raw) => {
+                const next = { ...(raw !== null && typeof raw === 'object' ? raw : {}) };
+                for (const key of LEGACY_CONFIG_CHANNELS) {
+                    delete next[key];
+                }
+                return next;
+            });
+        }, { attempts: 5, delayMs: 400 }));
+    }
     // 建立本机基线。绝不抛出：这是启动路径上的一步，失败只能记一条有界提示，
     // 不能让插件加载失败。
     async function ensureLocalBaseline() {
@@ -1209,231 +1196,236 @@ export async function apply(ctx, config) {
                 })().finally(() => { rebuildRun = undefined; });
             }
         }
-        // 所有面板动作的唯一请求通道。`actionRequest` 携带 {nonce,id,arg}；id 会用白名单校验，
-        // 面板永远无法直接点名一个 orchestrator 方法。它跑在独立作用域里，因为
-        // join/restore/resolve 会通过 configEditor.edit() 回写设置，而这个监听器进入时
-        // 面板自己的 edit() 仍持有 HMR 事务——嵌套的 runExclusive 会被拒绝。
-        if (changed('actionRequest')) {
-            if (actionRun !== undefined)
-                return;
-            const request = parseActionRequest(slotValue(config.actionRequest, ''));
-            if (request === null)
-                return;
-            let action;
+    });
+    // 所有面板动作的唯一入口。面板经同源 HTTP 发来 {nonce,id,arg}；id 用白名单校验，
+    // 面板永远无法直接点名一个 orchestrator 方法。它跑在独立作用域里，因为
+    // join/restore/resolve 会通过 configEditor.edit() 回写设置，而请求可能进入时
+    // 面板自己的 edit() 仍持有 HMR 事务——嵌套的 runExclusive 会被拒绝。
+    function startPanelAction(request) {
+        if (actionRun !== undefined)
+            return;
+        let action;
+        try {
+            action = resolveAction(request.id, request.arg);
+        }
+        catch (error) {
+            // 错误的 id 是面板的 bug，不是同步失败；用同一个 nonce 报回去，让按钮释放而不是卡住。
+            const message = isSyncError(error) ? error.message : 'unknown action';
+            void writeSyncResult({ nonce: request.nonce, ok: false, message, at: Date.now() });
+            return;
+        }
+        // 在任何工作开始前，把进度通道绑定到本次请求，这样心跳永远不会被算到上一个动作的 nonce 上。
+        activeActionNonce = request.nonce;
+        activeActionId = request.id;
+        currentProgress = undefined;
+        lastProgressKey = '';
+        // 定时重发最后一次更新。一次安装可能卡住几分钟且没有新信息，而面板是靠心跳在推进来
+        // 判断"还在干活"——它绝不能把沉默当成死亡。
+        //
+        // 同一跳顺带把落盘记录的 `beatAt` 推进：装包会 reload 掉本实例，下一代会靠
+        // 这个时间戳判断"前任还在干活"，没有它就会当场把进度对话框关掉。
+        const beat = setInterval(() => {
+            writeProgress(currentProgress ?? { phase: 'starting' }, true);
+            void activeState?.touchActiveAction().catch((error) => {
+                // 心跳续期失败会让下一代实例误判"动作已死"而提前关掉对话框——
+                // 后台还在写、面板却显示空闲。留下脱敏线索而不是静默吞掉。
+                lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
+            });
+        }, PROGRESS_HEARTBEAT_MS);
+        beat.unref?.();
+        // 落盘"有动作在跑"。必须在第一个可能触发 reload 的 await 之前完成，
+        // 否则 reload 抢在前面，新实例就完全看不到这次动作。
+        void activeState
+            ?.writeActiveAction({ nonce: request.nonce, id: request.id })
+            .catch((error) => {
+                lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
+            });
+        // 立刻发布一次：面板从点击那一刻开始计陈旧度，而第一个真实阶段可能还要几分钟。
+        writeProgress({ phase: 'starting' }, true);
+        // 同时把「哪个动作在跑」发布出去。这一步不能等到结算时才做：
+        // 面板在恢复途中被关闭再打开时，syncState.action.id 是它唯一能凭以
+        // 恢复进度对话框的线索；等到最后才发布，那个窗口里就完全没有线索。
+        void publishSyncState();
+        // 手动动作走 wait：用户点了就该发生，排在正在跑的定时任务后面等着，
+        // 而不是被拒掉。`actionRun` 只挡第二次点击，跨来源的串行靠这道闸门。
+        actionRun = runGate.run(() => detachedScope.run(() => {
+            const instance = orchestrator();
+            return instance.then((orc) => orc[action.method](...action.args));
+        }), { mode: 'wait' })
+            // wait 模式永远不会 skip，取回动作本身的结果即可。
+            .then((gate) => gate.value)
+            .then(async (result) => {
+            // 上一次动作的失败只显示到下一次成功为止；否则面板会永久挂着一条过期错误。
+            lastActionError = undefined;
+            const outcome = result !== null && typeof result === 'object'
+                ? result
+                : {};
+            const message = typeof outcome.status === 'string' ? outcome.status : `${request.id} finished`;
+            // 撞上未解决冲突的恢复不是失败：它在写入前就停下了，需要逐路径决策。把路径带回去，
+            // 好让面板逐个询问，而不是替用户猜。
+            const conflicts = Array.isArray(outcome.conflicts)
+                ? outcome.conflicts.filter((path) => typeof path === 'string')
+                : undefined;
+            // 每条冲突两侧的内容差异。它只是展示用的附件：恢复停在同一个地方，
+            // 决策也仍然逐路径问；面板没有它照样能把冲突解决掉。
+            const conflictDetails = sanitizeConflictDetails(outcome.conflictDetails);
+            // 历史分叉不是失败，是一次必须由用户拍板的岔路：本机与仓库两条历史
+            // 没有共同祖先，push 无论如何都会被拒。带一句结构化的说明回去，面板
+            // 才能弹出"用本机覆盖 / 恢复到仓库"的选择，而不是把 git 的原文扔给用户。
+            const divergence = outcome.divergence !== null && typeof outcome.divergence === 'object'
+                && (outcome.divergence.state === 'unrelated' || outcome.divergence.state === 'diverged')
+                ? {
+                    state: outcome.divergence.state,
+                    ...(typeof outcome.divergence.remoteHead === 'string' ? { remoteHead: outcome.divergence.remoteHead } : {}),
+                    ...(typeof outcome.divergence.revision === 'number' ? { revision: outcome.divergence.revision } : {}),
+                }
+                : undefined;
+            const installs = sanitizeInstallReport(outcome.installs);
+            const settingsSkipped = sanitizeSkippedSettings(outcome.settingsSkipped);
+            // 备份时因安全/身份策略被剥掉的设置键，作为"同步缺口"展示给面板。
+            const syncGaps = sanitizeSyncGaps(outcome.syncGaps);
+            // 启用状态里被超时跳过的项。回滚其余部分确实完成了，但若不说，
+            // 用户会以为所有启停状态都回到了快照那一版。
+            const enableSkipped = sanitizeSkippedSettings(outcome.enableSkipped);
+            // 预览是唯一一种负载被面板渲染成列表而非单行状态的结果，所以它走自己的键。
+            // 预览不写任何东西；这是纯粹的只读信息。
+            const preview = request.id === 'preview' ? sanitizePreview(outcome) : undefined;
+            // 先把带最新基线/历史的状态写出去，再发完成信号。面板一收到匹配 nonce 的
+            // syncResult 就立刻读一次 syncState。若反过来先发结果、再 fire-and-forget
+            // 地写状态，面板就会读到没有这次备份历史的旧值——表现就是"备份成功了，远端页
+            // 却不显示那条记录，直到手动刷新"。
+            await publishSyncState();
+            // 这次动作可能往仓库里加了一个提交（备份/恢复），也可能把本机退回了
+            // 某个旧版本。两者都改变远端页要展示的那份历史，所以结算时刷新一次。
+            void publishCommits();
             try {
-                action = resolveAction(request.id, request.arg);
+                await writeSyncResult({
+                    nonce: request.nonce,
+                    ok: true,
+                    message,
+                    at: Date.now(),
+                    ...(conflicts !== undefined && conflicts.length > 0 ? { conflicts } : {}),
+                    ...(conflictDetails === undefined ? {} : { conflictDetails }),
+                    ...(divergence === undefined ? {} : { divergence }),
+                    ...(installs === undefined ? {} : { installs }),
+                    // 这次恢复从 git 树补回的历史孤儿文件数（manifest 没列、但树里存在，
+                    // 典型是一整棵旧 skills/）。面板据此告诉用户"老技能又回来了"。
+                    ...(typeof outcome.orphansRestored === 'number'
+                        ? { orphansRestored: outcome.orphansRestored }
+                        : {}),
+                    ...(settingsSkipped === undefined ? {} : { settingsSkipped }),
+                    ...(syncGaps === undefined ? {} : { syncGaps }),
+                    ...(enableSkipped === undefined ? {} : { enableSkipped }),
+                    // 回滚的真实账目：改了几项、几项本来就一致、卸了几个包。
+                    // 面板据此才分得清"回滚成功"与"其实什么都没变"。
+                    ...(typeof outcome.configs === 'number' ? { configs: outcome.configs } : {}),
+                    ...(typeof outcome.enabled === 'number' ? { enabled: outcome.enabled } : {}),
+                    ...(typeof outcome.unchanged === 'number' ? { unchanged: outcome.unchanged } : {}),
+                    // 快照里没有、本机配过的插件配置被收回默认的份数。与 configs
+                    // 是两种改动：前者是"改成快照的值"，后者是"让那一刻不存在的
+                    // 东西消失"。合并报会让用户以为没回滚干净。
+                    ...(typeof outcome.cleared === 'number' && outcome.cleared > 0
+                        ? { cleared: outcome.cleared }
+                        : {}),
+                    ...(Array.isArray(outcome.removed) && outcome.removed.length > 0
+                        ? { removed: outcome.removed.filter((name) => typeof name === 'string') }
+                        : {}),
+                    ...(Array.isArray(outcome.failures) && outcome.failures.length > 0
+                        ? { failures: outcome.failures.filter((line) => typeof line === 'string') }
+                        : {}),
+                    ...(preview === undefined ? {} : { preview }),
+                    // 只在 settingsSkipped 非空时才有意义，且它会改变面板给出的建议，所以跟着它一起走。
+                    ...(settingsSkipped !== undefined && outcome.restartRequired === true
+                        ? { restartRequired: true }
+                        : {}),
+                    // 连接写进连接器存储的条数。面板用它报「已接入 N 条」，
+                    // 而不是让用户去猜那次恢复到底动了没有。
+                    ...(outcome.connections === undefined
+                        ? {}
+                        : { connections: outcome.connections }),
+                });
             }
             catch (error) {
-                // 错误的 id 是面板的 bug，不是同步失败；用同一个 nonce 报回去，让按钮释放而不是卡住。
-                const message = isSyncError(error) ? error.message : 'unknown action';
-                void writeSyncResult({ nonce: request.nonce, ok: false, message, at: Date.now() });
-                return;
+                lastPublishError = failureDetail(error, 'failed to publish sync result');
             }
-            // 在任何工作开始前，把进度通道绑定到本次请求，这样心跳永远不会被算到上一个动作的 nonce 上。
-            activeActionNonce = request.nonce;
-            activeActionId = request.id;
+        })
+            .catch(async (error) => {
+            // 非 SyncError 不带 stage/code，但它的消息仍是用户唯一的线索。只报 "<id> failed"
+            // 把它丢掉了，屏幕上只剩一句无从下手的 "join-cloud failed"。
+            const message = failureDetail(error, `${request.id} failed`);
+            lastActionError = message;
+            // 失败也要进活动时间线。面板要回答的是"上次备份什么时候、成没成"，
+            // 只留成功的记录会让一次失败的操作在时间线上凭空消失。记的是这次动作
+            // 实际做的那件事：备份、恢复、快照，各自一条。
+            const failureKind = request.id === 'backup' ? 'backup'
+                : request.id === 'restore' ? 'restore'
+                    : request.id === 'snapshot' ? 'snapshot'
+                        : request.id === 'restore-snapshot' ? 'rollback'
+                            : undefined;
+            if (failureKind !== undefined) {
+                try {
+                    await lazy.recordFailure(failureKind, message);
+                    await publishSyncState();
+                }
+                catch {
+                    /* 历史只是记录，失败已经上报过了 */
+                }
+            }
+            else {
+                // 不属于活动时间线的动作（打开日志、预览之类）失败时仍然值得留一条
+                // 日志：它们不进历史，否则就彻底没有痕迹了。
+                void errorLog.record(request.id, message);
+            }
+            try {
+                await writeSyncResult({ nonce: request.nonce, ok: false, message, at: Date.now() });
+            }
+            catch (publishError) {
+                lastPublishError = failureDetail(publishError, 'failed to publish sync result');
+            }
+        })
+            .finally(() => {
+            clearInterval(beat);
+            // 心跳必须在 nonce 清空之前停下，否则一个排队中的 tick 会在已结束的动作下重发。
+            writeProgress({ phase: 'done' }, true);
+            activeActionNonce = undefined;
+            activeActionId = undefined;
             currentProgress = undefined;
-            lastProgressKey = '';
-            // 定时重发最后一次更新。一次安装可能卡住几分钟且没有新信息，而面板是靠心跳在推进来
-            // 判断"还在干活"——它绝不能把沉默当成死亡。
-            //
-            // 同一跳顺带把落盘记录的 `beatAt` 推进：装包会 reload 掉本实例，下一代会靠
-            // 这个时间戳判断"前任还在干活"，没有它就会当场把进度对话框关掉。
-            const beat = setInterval(() => {
-                writeProgress(currentProgress ?? { phase: 'starting' }, true);
-                void activeState?.touchActiveAction().catch((error) => {
-                    // 心跳续期失败会让下一代实例误判"动作已死"而提前关掉对话框——
-                    // 后台还在写、面板却显示空闲。留下脱敏线索而不是静默吞掉。
-                    lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
-                });
-            }, PROGRESS_HEARTBEAT_MS);
-            beat.unref?.();
-            // 落盘"有动作在跑"。必须在第一个可能触发 reload 的 await 之前完成，
-            // 否则 reload 抢在前面，新实例就完全看不到这次动作。
-            void activeState
-                ?.writeActiveAction({ nonce: request.nonce, id: request.id })
-                .catch((error) => {
-                    lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
-                });
-            // 立刻发布一次：面板从点击那一刻开始计陈旧度，而第一个真实阶段可能还要几分钟。
-            writeProgress({ phase: 'starting' }, true);
-            // 同时把「哪个动作在跑」发布出去。这一步不能等到结算时才做：
-            // 面板在恢复途中被关闭再打开时，syncState.action.id 是它唯一能凭以
-            // 恢复进度对话框的线索；等到最后才发布，那个窗口里就完全没有线索。
-            void publishSyncState();
-            // 手动动作走 wait：用户点了就该发生，排在正在跑的定时任务后面等着，
-            // 而不是被拒掉。`actionRun` 只挡第二次点击，跨来源的串行靠这道闸门。
-            actionRun = runGate.run(() => detachedScope.run(() => {
-                const instance = orchestrator();
-                return instance.then((orc) => orc[action.method](...action.args));
-            }), { mode: 'wait' })
-                // wait 模式永远不会 skip，取回动作本身的结果即可。
-                .then((gate) => gate.value)
-                .then(async (result) => {
-                // 上一次动作的失败只显示到下一次成功为止；否则面板会永久挂着一条过期错误。
-                lastActionError = undefined;
-                const outcome = result !== null && typeof result === 'object'
-                    ? result
-                    : {};
-                const message = typeof outcome.status === 'string' ? outcome.status : `${request.id} finished`;
-                // 撞上未解决冲突的恢复不是失败：它在写入前就停下了，需要逐路径决策。把路径带回去，
-                // 好让面板逐个询问，而不是替用户猜。
-                const conflicts = Array.isArray(outcome.conflicts)
-                    ? outcome.conflicts.filter((path) => typeof path === 'string')
-                    : undefined;
-                // 每条冲突两侧的内容差异。它只是展示用的附件：恢复停在同一个地方，
-                // 决策也仍然逐路径问；面板没有它照样能把冲突解决掉。
-                const conflictDetails = sanitizeConflictDetails(outcome.conflictDetails);
-                // 历史分叉不是失败，是一次必须由用户拍板的岔路：本机与仓库两条历史
-                // 没有共同祖先，push 无论如何都会被拒。带一句结构化的说明回去，面板
-                // 才能弹出"用本机覆盖 / 恢复到仓库"的选择，而不是把 git 的原文扔给用户。
-                const divergence = outcome.divergence !== null && typeof outcome.divergence === 'object'
-                    && (outcome.divergence.state === 'unrelated' || outcome.divergence.state === 'diverged')
-                    ? {
-                        state: outcome.divergence.state,
-                        ...(typeof outcome.divergence.remoteHead === 'string' ? { remoteHead: outcome.divergence.remoteHead } : {}),
-                        ...(typeof outcome.divergence.revision === 'number' ? { revision: outcome.divergence.revision } : {}),
-                    }
-                    : undefined;
-                const installs = sanitizeInstallReport(outcome.installs);
-                const settingsSkipped = sanitizeSkippedSettings(outcome.settingsSkipped);
-                // 备份时因安全/身份策略被剥掉的设置键，作为"同步缺口"展示给面板。
-                const syncGaps = sanitizeSyncGaps(outcome.syncGaps);
-                // 启用状态里被超时跳过的项。回滚其余部分确实完成了，但若不说，
-                // 用户会以为所有启停状态都回到了快照那一版。
-                const enableSkipped = sanitizeSkippedSettings(outcome.enableSkipped);
-                // 预览是唯一一种负载被面板渲染成列表而非单行状态的结果，所以它走自己的键。
-                // 预览不写任何东西；这是纯粹的只读信息。
-                const preview = request.id === 'preview' ? sanitizePreview(outcome) : undefined;
-                // 先把带最新基线/历史的状态写出去，再发完成信号。面板一收到匹配 nonce 的
-                // syncResult 就立刻读一次 syncState，只此一次（syncState 是 volatile，写完
-                // 不触发 revision 变化，不会再有第二次拉取）。如果这里先发结果、再 fire-and-forget
-                // 地写状态，面板就会读到没有这次备份历史的旧值——表现就是"备份成功了，远端页
-                // 却不显示那条记录，直到手动刷新"。
-                await publishSyncState();
-                // 这次动作可能往仓库里加了一个提交（备份/恢复），也可能把本机退回了
-                // 某个旧版本。两者都改变远端页要展示的那份历史，所以结算时刷新一次。
-                void publishCommits();
-                try {
-                    await writeSyncResult({
-                        nonce: request.nonce,
-                        ok: true,
-                        message,
-                        at: Date.now(),
-                        ...(conflicts !== undefined && conflicts.length > 0 ? { conflicts } : {}),
-                        ...(conflictDetails === undefined ? {} : { conflictDetails }),
-                        ...(divergence === undefined ? {} : { divergence }),
-                        ...(installs === undefined ? {} : { installs }),
-                        // 这次恢复从 git 树补回的历史孤儿文件数（manifest 没列、但树里存在，
-                        // 典型是一整棵旧 skills/）。面板据此告诉用户"老技能又回来了"。
-                        ...(typeof outcome.orphansRestored === 'number'
-                            ? { orphansRestored: outcome.orphansRestored }
-                            : {}),
-                        ...(settingsSkipped === undefined ? {} : { settingsSkipped }),
-                        ...(syncGaps === undefined ? {} : { syncGaps }),
-                        ...(enableSkipped === undefined ? {} : { enableSkipped }),
-                        // 回滚的真实账目：改了几项、几项本来就一致、卸了几个包。
-                        // 面板据此才分得清"回滚成功"与"其实什么都没变"。
-                        ...(typeof outcome.configs === 'number' ? { configs: outcome.configs } : {}),
-                        ...(typeof outcome.enabled === 'number' ? { enabled: outcome.enabled } : {}),
-                        ...(typeof outcome.unchanged === 'number' ? { unchanged: outcome.unchanged } : {}),
-                        // 快照里没有、本机配过的插件配置被收回默认的份数。与 configs
-                        // 是两种改动：前者是"改成快照的值"，后者是"让那一刻不存在的
-                        // 东西消失"。合并报会让用户以为没回滚干净。
-                        ...(typeof outcome.cleared === 'number' && outcome.cleared > 0
-                            ? { cleared: outcome.cleared }
-                            : {}),
-                        ...(Array.isArray(outcome.removed) && outcome.removed.length > 0
-                            ? { removed: outcome.removed.filter((name) => typeof name === 'string') }
-                            : {}),
-                        ...(Array.isArray(outcome.failures) && outcome.failures.length > 0
-                            ? { failures: outcome.failures.filter((line) => typeof line === 'string') }
-                            : {}),
-                        ...(preview === undefined ? {} : { preview }),
-                        // 只在 settingsSkipped 非空时才有意义，且它会改变面板给出的建议，所以跟着它一起走。
-                        ...(settingsSkipped !== undefined && outcome.restartRequired === true
-                            ? { restartRequired: true }
-                            : {}),
-                        // 连接写进连接器存储的条数。面板用它报「已接入 N 条」，
-                        // 而不是让用户去猜那次恢复到底动了没有。
-                        ...(outcome.connections === undefined
-                            ? {}
-                            : { connections: outcome.connections }),
-                    });
-                }
-                catch (error) {
-                    lastPublishError = failureDetail(error, 'failed to publish sync result');
-                }
-            })
-                .catch(async (error) => {
-                // 非 SyncError 不带 stage/code，但它的消息仍是用户唯一的线索。只报 "<id> failed"
-                // 把它丢掉了，屏幕上只剩一句无从下手的 "join-cloud failed"。
-                const message = failureDetail(error, `${request.id} failed`);
-                lastActionError = message;
-                // 失败也要进活动时间线。面板要回答的是"上次备份什么时候、成没成"，
-                // 只留成功的记录会让一次失败的操作在时间线上凭空消失。记的是这次动作
-                // 实际做的那件事：备份、恢复、快照，各自一条。
-                const failureKind = request.id === 'backup' ? 'backup'
-                    : request.id === 'restore' ? 'restore'
-                        : request.id === 'snapshot' ? 'snapshot'
-                            : request.id === 'restore-snapshot' ? 'rollback'
-                                : undefined;
-                if (failureKind !== undefined) {
-                    try {
-                        await lazy.recordFailure(failureKind, message);
-                        await publishSyncState();
-                    }
-                    catch {
-                        /* 历史只是记录，失败已经上报过了 */
-                    }
-                }
-                else {
-                    // 不属于活动时间线的动作（打开日志、预览之类）失败时仍然值得留一条
-                    // 日志：它们不进历史，否则就彻底没有痕迹了。
-                    void errorLog.record(request.id, message);
-                }
-                try {
-                    await writeSyncResult({ nonce: request.nonce, ok: false, message, at: Date.now() });
-                }
-                catch (publishError) {
-                    lastPublishError = failureDetail(publishError, 'failed to publish sync result');
-                }
-            })
-                .finally(() => {
-                clearInterval(beat);
-                // 心跳必须在 nonce 清空之前停下，否则一个排队中的 tick 会在已结束的动作下重发。
-                writeProgress({ phase: 'done' }, true);
-                activeActionNonce = undefined;
-                activeActionId = undefined;
-                currentProgress = undefined;
-                actionRun = undefined;
-                // 清掉落盘记录：动作真的结束了。不清的话，下一次开机的新实例会捡起一条
-                // 陈旧记录，把面板锁在一张永远不会结束的"正在恢复"上（TTL 会兜底，但那
-                // 是两分钟的假象，完全没必要）。
-                void activeState?.clearActiveAction().catch((error) => {
-                    // 清不掉会让下一代误捡一条陈旧记录，把面板锁在假对话框上。
-                    lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
-                });
-                // 每个动作都可能改变基线或留下 journal，所以在下次点击前刷新面板的视图。
-                void publishSyncState();
-                // 提交列表同理：一次失败的备份不会加提交，但一次成功的会，而面板
-                // 正等着它。这里不 await：结果通道已经写完，列表晚一拍到达无妨。
-                void publishCommits();
+            actionRun = undefined;
+            // 清掉落盘记录：动作真的结束了。不清的话，下一次开机的新实例会捡起一条
+            // 陈旧记录，把面板锁在一张永远不会结束的"正在恢复"上（TTL 会兜底，但那
+            // 是两分钟的假象，完全没必要）。
+            void activeState?.clearActiveAction().catch((error) => {
+                // 清不掉会让下一代误捡一条陈旧记录，把面板锁在假对话框上。
+                lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
             });
-        }
-        // 环境区块里的"重新检测"：重新解析可执行文件并重读版本，这样刚改的 gitExecutable
-        // 能立刻验证。这个触发器同时重发凭据状态，因为面板在同一张卡片里显示两者，
-        // 一次点击必须刷新整个区块。
-        if (changed('gitProbeTrigger')) {
-            // 丢掉缓存的解析结果，让刚改过的路径真的被重新解析。
-            orchestratorPromise = undefined;
-            void publishGitEnvironment();
-            void publishCredentialState();
-        }
-        // 「打开日志」：纯本地子进程，不进动作通道，所以面板不会显示"正在同步"。
-        if (changed('openLogsTrigger')) {
-            void runOpenLogs();
-        }
+            // 每个动作都可能改变基线或留下 journal，所以在下次点击前刷新面板的视图。
+            void publishSyncState();
+            // 提交列表同理：一次失败的备份不会加提交，但一次成功的会，而面板
+            // 正等着它。这里不 await：结果通道已经写完，列表晚一拍到达无妨。
+            void publishCommits();
+        });
+    }
+    // 环境区块里的"重新检测"：重新解析可执行文件并重读版本，这样刚改的 gitExecutable
+    // 能立刻验证。这个触发器同时重发凭据状态，因为面板在同一张卡片里显示两者，
+    // 一次点击必须刷新整个区块。
+    async function runGitProbe() {
+        // 丢掉缓存的解析结果，让刚改过的路径真的被重新解析。
+        orchestratorPromise = undefined;
+        await Promise.all([publishGitEnvironment(), publishCredentialState()]);
+    }
+    // 挂载同源面板 HTTP 通道。webServer 在 headless/纯 CLI 组合里可能缺席，
+    // 此时定时任务照常工作，只是没有面板可读；用 inject 而不是 get，等它出现再挂路由。
+    ctx.inject(['webServer'], (inner) => {
+        inner.effect(() => createPanelChannel({
+            webServer: inner.webServer,
+            getDomain,
+            onAction: (request) => { startPanelAction(request); },
+            onTrigger: (kind) => kind === 'git-probe' ? runGitProbe() : runOpenLogs(),
+            onError: (stage, error) => {
+                lastActionRecordError = redactError(error instanceof Error ? error.message : String(error));
+                void errorLog.record(stage, lastActionRecordError);
+            },
+        }), 'settings-sync:panel-channel');
     });
     const baseStatus = lazy.status;
     lazy.status = async () => {

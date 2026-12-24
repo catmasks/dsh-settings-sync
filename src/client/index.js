@@ -12,6 +12,7 @@
  */
 import { h } from "./core/runtime.js";
 import { NS } from "./core/constants.js";
+import { createPanelApi } from "./core/api.js";
 import { messages } from "./core/locale.js";
 import { createReaders } from "./data/readers.js";
 import { SettingsSection } from "./components/section.js";
@@ -53,7 +54,6 @@ export const inject = [
   "locale",
   "configForms",
   "remote",
-  "remote.settings",
   "remote.directoryPicker",
 ];
 
@@ -63,9 +63,9 @@ export function apply(ctx) {
     "settings-sync: locale",
   );
 
-  // 所有 volatile 字段的读取与归一化都在 createReaders 里，这里只负责把它们
-  // 连同 ctx 上的两个服务一起注入给面板组件。
-  const readers = createReaders(ctx);
+  // 运行时通道的读取与归一化都在 createReaders 里，这里把 HTTP 通道和 ctx 上的
+  // 服务一起注入给面板组件。
+  const readers = createReaders(ctx, createPanelApi(ctx.fetch));
 
   return ctx.slots.inject("settings.section", () => {
     const disposeSection = ctx.slots.register(

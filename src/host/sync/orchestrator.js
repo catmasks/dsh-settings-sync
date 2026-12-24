@@ -441,7 +441,7 @@ export function createOrchestrator({ transport, state, writer, flags, getPolicy 
      * 到底差在哪"。因此**每条冲突都附完整差异**：不按条数截断，也不按行数截断，
      * 否则用户看不到被藏起来的那部分，就没法真正决定保留哪一边。
      *
-     * 唯一的兜底是总量：一份异常大的文件不该把 volatile 字段撑爆、拖死面板。
+     * 唯一的兜底是总量：一份异常大的文件不该把 syncResult 载荷撑爆、拖死面板。
      * 累计正文超过 MAX_CONFLICT_PAYLOAD_BYTES 时，后续项标记 `oversized`、只回传
      * 路径（仍可逐条选边），并在面板上明确说"内容过大未展示"——不静默隐藏。
      *

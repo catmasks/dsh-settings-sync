@@ -49,15 +49,40 @@ export const ACTION_IDS = Object.freeze([
     'cancel-restore',
 ]);
 /**
- * 解析面板发来的 JSON 请求。
+ * 校验已解析的面板动作请求。
  *
- * 任何不可用的输入（空字段、坏 JSON、非正 nonce）都返回 null，让调用方忽略：
- * 一次畸形的写入绝不能把监听器搞崩，也不能触发动作。
+ * 任何不可用的输入（非对象、非正 nonce、非字符串 id）都返回 null：
+ * 一次畸形请求绝不能把通道搞崩，也不能触发动作。
  *
  * `id` 故意不在这里校验——白名单归 resolveAction 管，这样坏 id 也会在同一个
  * nonce 下产生一条可读的错误。
  *
- * @param {unknown} raw 配置字段里的原始字符串。
+ * @param {unknown} parsed 已解析的请求对象。
+ * @returns {{ nonce: number, id: string, arg: string } | null}
+ */
+export function parseActionPayload(parsed) {
+    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
+        return null;
+    const candidate = parsed;
+    for (const key of Object.keys(candidate)) {
+        if (key !== 'nonce' && key !== 'id' && key !== 'arg')
+            return null;
+    }
+    const nonce = candidate.nonce;
+    if (typeof nonce !== 'number' || !Number.isFinite(nonce) || nonce <= 0)
+        return null;
+    if (typeof candidate.id !== 'string')
+        return null;
+    return {
+        nonce,
+        id: candidate.id,
+        arg: typeof candidate.arg === 'string' ? candidate.arg : '',
+    };
+}
+/**
+ * 解析面板发来的 JSON 请求字符串（兼容旧调用方）。
+ *
+ * @param {unknown} raw 原始字符串。
  * @returns {{ nonce: number, id: string, arg: string } | null}
  */
 export function parseActionRequest(raw) {
@@ -70,19 +95,7 @@ export function parseActionRequest(raw) {
     catch {
         return null;
     }
-    if (parsed === null || typeof parsed !== 'object' || Array.isArray(parsed))
-        return null;
-    const candidate = parsed;
-    const nonce = candidate.nonce;
-    if (typeof nonce !== 'number' || !Number.isFinite(nonce) || nonce <= 0)
-        return null;
-    if (typeof candidate.id !== 'string')
-        return null;
-    return {
-        nonce,
-        id: candidate.id,
-        arg: typeof candidate.arg === 'string' ? candidate.arg : '',
-    };
+    return parseActionPayload(parsed);
 }
 /**
  * 解析面板的逐路径决策表。
