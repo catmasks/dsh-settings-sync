@@ -3,6 +3,7 @@
 
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 
 import {
   createDshVersionReader,
@@ -84,7 +85,10 @@ test('the env override is the last resort', () => {
 });
 
 test('the plugin reads its own package version', () => {
-  assert.equal(readPluginVersion(), '0.1.0');
+  const manifest = JSON.parse(
+    readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+  );
+  assert.equal(readPluginVersion(), manifest.version);
 });
 
 test('a missing plugin manifest still yields a string', () => {
